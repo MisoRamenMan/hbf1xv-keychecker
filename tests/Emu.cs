@@ -1,0 +1,332 @@
+// KEYCHK.BIN を Z80 エミュレータで動かして確認する。
+//  - キー入力・ジョイパッド・連射 (SPACE を 15 回/秒でオンオフ) を台本どおりに与える
+//  - 途中の画面を PNG に描き出す
+//  - CTRL+STOP 長押しで BASIC に戻る (CHGMOD を呼んで RET する) ことを確かめる
+//  usage: Emu.exe <KEYCHK.BIN> <出力フォルダ>
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Drawing.Text;
+using System.IO;
+using System.Text;
+
+public static class Emu
+{
+    static Z80 cpu = new Z80();
+    static byte[] vram = new byte[0x20000];
+    static int latch = -1;
+    static byte[] vreg = new byte[64];
+    static byte ppiC;
+    static byte[] psg = new byte[16];
+    static int psgSel;
+    static byte[] keys = new byte[11];      // 押されている = 1
+    static byte[] joy = new byte[2];         // bit0 上 1 下 2 左 3 右 4 A 5 B
+    static long nextFrame;
+    static int frame;
+    static bool turbo, turboB;
+    static int rtcSel, rtcExtra; static byte rtcMode = 8;
+    static bool frameFlag;
+    static bool chgmodCalled;
+    static List<int> beeps = new List<int>();
+    const int FrameCycles = 24000;          // このエミュレータの Cycles は大まかなので目安
+    const ushort Sentinel = 0xFFFE;
+    static int failures;
+
+    static void Check(bool ok, string what)
+    {
+        Console.WriteLine((ok ? "  ok   " : "  FAIL ") + what);
+        if (!ok) failures++;
+    }
+
+    public static int Main(string[] args)
+    {
+        byte[] bin = File.ReadAllBytes(args[0]);
+        string outDir = args[1];
+        int start = bin[1] | bin[2] << 8, end = bin[3] | bin[4] << 8, exec = bin[5] | bin[6] << 8;
+        Array.Copy(bin, 7, cpu.Mem, start, bin.Length - 7);
+        Console.WriteLine("KEYCHK.BIN: {0:X4}-{1:X4} exec {2:X4} ({3} bytes)", start, end, exec, bin.Length - 7);
+        MakeFont(0x1BBF);
+        cpu.Mem[0x0004] = 0xBF; cpu.Mem[0x0005] = 0x1B;
+        cpu.Mem[0xFCAF] = 1;   // SCRMOD
+        cpu.Mem[0xFFE7] = 0x08; cpu.Mem[0xFFE8] = 0x02; // RG8SAV, RG9SAV
+        cpu.In = In; cpu.Out = Out; cpu.Trap = Bios;
+        cpu.SP = 0xF000;
+        cpu.Push(Sentinel);
+        cpu.PC = (ushort)exec;
+        psg[15] = 0x8F;
+
+        // 台本: フレーム -> 動作
+        int pauseBefore = -1;
+        var script = new SortedDictionary<int, Action>();
+        int f = 20;
+        Action<int, int, int> tap = (row, bit, len) => { int r = row, b = bit; script[f] = () => keys[r] |= (byte)b; script[f + len] = () => keys[r] &= (byte)~b; f += len + 3; };
+        // "Hi MSX" + RETURN を入力: SHIFT+H, i, SPACE, SHIFT+M, SHIFT+S, SHIFT+X
+        script[f] = () => keys[6] |= 1; f += 2; tap(3, 0x20, 3); script[f] = () => keys[6] &= 0xFE; f += 2;
+        int afterShift1 = f;
+        tap(3, 0x40, 3);
+        tap(8, 0x01, 3);
+        script[f] = () => keys[6] |= 1; f += 2; tap(4, 0x04, 3); tap(5, 0x01, 3); tap(5, 0x20, 3); script[f] = () => keys[6] &= 0xFE; f += 2;
+        tap(7, 0x80, 3);
+        tap(0, 0x02, 3); tap(0, 0x04, 3); tap(0, 0x08, 3);
+        tap(7, 0x20, 3);   // BS
+        tap(6, 0x08, 3);   // CAPS
+        tap(3, 0x08, 3);   // f -> CAPS で F
+        tap(10, 0x04, 3);  // テンキー 7
+        tap(9, 0x02, 3);   // テンキー +
+        // パッド
+        script[f] = () => joy[0] = 0x11; f += 5; script[f] = () => joy[0] = 0; f += 3;
+        script[f] = () => joy[1] = 0x2A; f += 5; script[f] = () => joy[1] = 0; f += 3;
+        // 連射: SPACE を 15 回/秒で 130 フレーム、続いて JOY1 の B を 15 回/秒で 130 フレーム
+        int turboStart = f;
+        script[f] = () => turbo = true; f += 130; script[f] = () => { turbo = false; keys[8] &= 0xFE; }; f += 5;
+        int turboBStart = f;
+        script[f] = () => turboB = true; f += 130; script[f] = () => { turboB = false; joy[0] = 0; }; f += 5;
+        int holdFrame = f;
+        script[f] = () => keys[3] |= 0x02;    // D を押したまま (画面の確認用)
+        f += 10;
+        int shotFrame = f;
+        script[f + 1] = () => keys[3] &= unchecked((byte)~0x02);
+        f += 5;
+        int pauseFrame = f;
+        script[f] = () => { pauseBefore = cpu.Mem[Sym("pause_seen")]; rtcExtra += 5; };   // CPU が 5 秒止まったことにする
+        f += 10;
+        int exitFrame = f;
+        script[f] = () => { keys[6] |= 0x02; keys[7] |= 0x10; };
+        script[f + 50] = () => { keys[6] &= 0xFD; keys[7] &= 0xEF; };
+
+        long steps = 0;
+        int lastFrame = -1;
+        int rateAtTurbo = -1, rateB = -1;
+        int rightAfter1 = -1;
+        int baseFrame = -1;
+        while (cpu.PC != Sentinel)
+        {
+            if (cpu.Halted) { Console.WriteLine("HALT"); return 1; }
+            if (baseFrame < 0 && cpu.PC == Sym("main_loop")) { baseFrame = frame; Render(Path.Combine(outDir, "preview-start.png")); }
+            cpu.Step();
+            if (cpu.Cycles >= nextFrame)
+            {
+                nextFrame += FrameCycles; frame++; frameFlag = true;
+                if (turbo) { if ((frame / 2) % 2 == 0) keys[8] |= 1; else keys[8] &= 0xFE; }
+                if (turboB) { joy[0] = (byte)((frame / 2) % 2 == 0 ? 0x10 : 0); }
+            }
+            if (++steps > 400000000) { Console.WriteLine("timeout PC=" + cpu.PC.ToString("X4")); return 1; }
+            if (frame != lastFrame)
+            {
+                lastFrame = frame;
+                Action a;
+                if (baseFrame >= 0 && frame - baseFrame == afterShift1) rightAfter1 = cpu.Mem[Sym("keystate") + 63];
+                if (baseFrame >= 0 && script.TryGetValue(frame - baseFrame, out a)) a();
+                if (baseFrame >= 0 && frame - baseFrame == shotFrame) Render(Path.Combine(outDir, "preview-used.png"));
+                if (baseFrame >= 0 && frame - baseFrame > turboStart && frame - baseFrame < turboStart + 140) rateAtTurbo = Math.Max(rateAtTurbo, cpu.Mem[Sym("rf_cnt")]);
+                if (baseFrame >= 0 && frame - baseFrame > turboBStart && frame - baseFrame < turboBStart + 140) rateB = Math.Max(rateB, cpu.Mem[Sym("rf_cnt") + 1]);
+                if (baseFrame >= 0 && frame - baseFrame > exitFrame + 400) { Console.WriteLine("did not exit"); return 1; }
+            }
+        }
+        Console.WriteLine("exited at frame {0} ({1} steps)", frame, steps);
+
+        // 確認
+        string text = Encoding.ASCII.GetString(cpu.Mem, Sym("text_buf"), 42 * 2);
+        Console.WriteLine("text line0: [" + text.Substring(0, 42).TrimEnd() + "]");
+        Console.WriteLine("text line1: [" + text.Substring(42).TrimEnd() + "]");
+        Check(text.Substring(0, 42).TrimEnd() == "Hi MSX", "入力欄 1 行目 = \"Hi MSX\"");
+        Check(text.Substring(42).StartsWith("12F7+ "), "入力欄 2 行目 = \"12F7+\" + 連射の SPACE (BS・CAPS・テンキー)");
+        int kbd = cpu.Mem[Sym("cnt_kbd")], pad = cpu.Mem[Sym("cnt_pad")];
+        Console.WriteLine("tested keys {0}, pad {1}", kbd, pad);
+        Check(kbd == 19, "確認済みキー数 19 (SHIFT H I SPACE M S X RET 1 2 3 BS CAPS F テンキー7 + D CTRL STOP。右 SHIFT は数えない)");
+        Check(pad == 5, "確認済みパッド数 5 (1:上 A / 2:下 右 B)");
+        Check(rateB >= 13 && rateB <= 17, "JOY1 A の連射 15 回/秒を数える (" + rateB + ")");
+        Check(rightAfter1 == 0, "1 回目の SHIFT のあと右 SHIFT はまだ灰色 (" + rightAfter1 + ")");
+        Check(cpu.Mem[Sym("keystate") + 63] == 1, "右 SHIFT は 2 回目の SHIFT で確認済みになる");
+        Check(pauseBefore == 0, "PAUSE を押す前は PAUSE キーは灰色 (" + pauseBefore + ")");
+        Check(cpu.Mem[Sym("pause_seen")] == 1, "CPU が 5 秒止まったら PAUSE キーが緑になる");
+        Check(rtcMode == 8, "時計 IC のモードレジスタを元に戻す");
+        Check(chgmodCalled, "終了時に CHGMOD で画面を戻す");
+        Check(ppiC == 0, "終了時に CAPS LED を元に戻す");
+        Check(beeps.Count > 20, "押すたびに音 (" + beeps.Count + " 回)");
+        int spd = cpu.Mem[Sym("spd_pct")];
+        Check(spd > 0 && spd <= 100, "速さの表示 " + spd + "%");
+        Check(rateAtTurbo >= 13 && rateAtTurbo <= 17, "連射 15 回/秒を数える (" + rateAtTurbo + ")");
+        return failures == 0 ? 0 : 1;
+    }
+
+    static Dictionary<string, int> syms;
+    static int Sym(string name)
+    {
+        if (syms == null)
+        {
+            syms = new Dictionary<string, int>();
+            foreach (var line in File.ReadAllLines("build/keychk.sym"))
+            {
+                var m = System.Text.RegularExpressions.Regex.Match(line, @"^(\S+?):?\s+EQU\s+0x([0-9A-Fa-f]+)");
+                if (m.Success) syms[m.Groups[1].Value] = Convert.ToInt32(m.Groups[2].Value, 16);
+            }
+        }
+        return syms[name];
+    }
+
+    static byte In(byte p)
+    {
+        switch (p)
+        {
+            case 0x99:
+                latch = -1;
+                if ((vreg[15] & 15) == 2) return 0x80;          // TR=1, CE=0 (コマンドはすぐ終わる)
+                if ((vreg[15] & 15) == 0) { if (frameFlag) { frameFlag = false; return 0x80; } return 0; }
+                return 0;
+            case 0xA9:
+                {
+                    int row = ppiC & 15;
+                    return row < 11 ? (byte)~keys[row] : (byte)0xFF;
+                }
+            case 0xAA: return ppiC;
+            case 0xB5:
+                {
+                    if (rtcSel == 13) return rtcMode;
+                    int t = frame / 60 + rtcExtra + 3595;   // 59 分 55 秒から始めて「時」の繰り上がりも通す
+                    int s = t % 60, m = (t / 60) % 60;
+                    switch (rtcSel) { case 0: return (byte)(s % 10); case 1: return (byte)(s / 10); case 2: return (byte)(m % 10); case 3: return (byte)(m / 10); }
+                    return 0;
+                }
+            case 0xA2:
+                if (psgSel == 14) return (byte)(~joy[(psg[15] & 0x40) != 0 ? 1 : 0] & 0x3F | 0x40);
+                return psg[psgSel];
+        }
+        return 0xFF;
+    }
+
+    static void Out(byte p, byte v)
+    {
+        switch (p)
+        {
+            case 0x99:
+                if (latch < 0) { latch = v; break; }
+                if ((v & 0x80) != 0) SetReg(v & 0x3F, (byte)latch);
+                latch = -1;
+                break;
+            case 0x9B:
+                {
+                    int r = vreg[17] & 0x3F;
+                    if (r != 17) SetReg(r, v);
+                    if ((vreg[17] & 0x80) == 0) vreg[17] = (byte)((r + 1) & 0x3F);
+                    break;
+                }
+            case 0xAA: ppiC = v; break;
+            case 0xB4: rtcSel = v & 15; break;
+            case 0xB5: if (rtcSel == 13) rtcMode = (byte)(v & 15); break;
+            case 0xA0: psgSel = v & 15; break;
+            case 0xA1:
+                psg[psgSel] = v;
+                if (psgSel == 8 && v == 13) beeps.Add(psg[0] | psg[1] << 8);
+                break;
+        }
+    }
+
+    // VDP コマンド (LMMV / LMMC / HMMM / HMMV) を SCREEN 5 として即座に行う
+    static int lmmcLeft, lmmcX, lmmcY, lmmcI;
+    static int R16(int r, int mask) { return (vreg[r] | vreg[r + 1] << 8) & mask; }
+    static void PSet(int x, int y, int c)
+    {
+        int a = (y * 128 + (x >> 1)) & 0x1FFFF;
+        if ((x & 1) == 0) vram[a] = (byte)((vram[a] & 0x0F) | (c & 15) << 4); else vram[a] = (byte)((vram[a] & 0xF0) | (c & 15));
+    }
+    static void SetReg(int r, byte v)
+    {
+        vreg[r] = v;
+        if (r == 44 && lmmcLeft > 0)
+        {
+            int nx = R16(40, 511); if (nx == 0) nx = 512;
+            PSet(lmmcX + lmmcI % nx, lmmcY + lmmcI / nx, v); lmmcI++; lmmcLeft--;
+        }
+        if (r != 46) return;
+        int dx = R16(36, 511), dy = R16(38, 1023), w = R16(40, 511), h = R16(42, 1023);
+        if (w == 0) w = 512; if (h == 0) h = 1024;
+        switch (v >> 4)
+        {
+            case 0x8: for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) PSet(dx + x, dy + y, vreg[44]); break;
+            case 0xC: for (int y = 0; y < h; y++) for (int x = 0; x < w; x += 2) vram[((dy + y) * 128 + ((dx + x) >> 1)) & 0x1FFFF] = vreg[44]; break;
+            case 0xD:
+                {
+                    int sx = R16(32, 511), sy = R16(34, 1023);
+                    for (int y = 0; y < h; y++) for (int x = 0; x < w; x += 2)
+                        vram[((dy + y) * 128 + ((dx + x) >> 1)) & 0x1FFFF] = vram[((sy + y) * 128 + ((sx + x) >> 1)) & 0x1FFFF];
+                    break;
+                }
+            case 0xB:
+                lmmcX = dx; lmmcY = dy; lmmcI = 0; lmmcLeft = w * h;
+                PSet(dx, dy, vreg[44]); lmmcI = 1; lmmcLeft--;
+                break;
+            default: throw new Exception("unsupported VDP command " + v.ToString("X2"));
+        }
+    }
+
+    static bool Bios(ushort pc)
+    {
+        if (pc >= 0x0100) return false;
+        switch (pc)
+        {
+            case 0x005F:   // CHGMOD
+                if (cpu.A == 5) { cpu.Mem[0xFCAF] = 5; Array.Clear(vram, 0, vram.Length); }
+                else chgmodCalled = true;
+                break;
+            case 0x0156: break;
+            default: throw new Exception("unexpected BIOS call " + pc.ToString("X4"));
+        }
+        cpu.PC = cpu.Pop();
+        return true;
+    }
+
+    static readonly int[] pal = { 0x000, 0x000, 0x161, 0x373, 0x117, 0x237, 0x511, 0x267, 0x711, 0x733, 0x661, 0x664, 0x141, 0x625, 0x555, 0x777 };
+    static Color PalColor(int i)
+    {
+        int c = pal[i & 15];
+        return Color.FromArgb(((c >> 8) & 7) * 255 / 7, ((c >> 4) & 7) * 255 / 7, (c & 7) * 255 / 7);
+    }
+
+    static void Render(string file)
+    {
+        const int scale = 3, border = 8;
+        using (var bmp = new Bitmap((256 + border * 2) * scale, (212 + border * 2) * scale))
+        using (var g = Graphics.FromImage(bmp))
+        {
+            g.Clear(PalColor(vreg[7] & 15));
+            for (int y = 0; y < 212; y++)
+                for (int x = 0; x < 256; x++)
+                {
+                    int b = vram[y * 128 + (x >> 1)];
+                    int c = (x & 1) == 0 ? b >> 4 : b & 15;
+                    using (var br = new SolidBrush(PalColor(c)))
+                        g.FillRectangle(br, (x + border) * scale, (y + border) * scale, scale, scale);
+                }
+            bmp.Save(file, ImageFormat.Png);
+        }
+        Console.WriteLine("wrote " + file);
+    }
+
+    // BIOS フォントの代わり (英数字は Consolas、半角カナは MS Gothic)。左 6 ドットに収める
+    static void MakeFont(int addr)
+    {
+        using (var bmp = new Bitmap(8, 8))
+        using (var g = Graphics.FromImage(bmp))
+        using (var font = new Font("Consolas", 8f, FontStyle.Regular, GraphicsUnit.Pixel))
+        using (var kfont = new Font("MS Gothic", 8f, FontStyle.Regular, GraphicsUnit.Pixel))
+        {
+            g.TextRenderingHint = TextRenderingHint.SingleBitPerPixelGridFit;
+            for (int ch = 32; ch < 0xE0; ch++)
+            {
+                if (ch >= 0x80 && ch < 0xA1) continue;
+                string s = ch < 0x80 ? ((char)ch).ToString() : ((char)(0xFF61 + ch - 0xA1)).ToString();
+                if (ch == 0x5C) s = "¥";
+                g.Clear(Color.Black);
+                g.DrawString(s, ch < 0x80 ? font : kfont, Brushes.White, -1, -1);
+                for (int y = 0; y < 8; y++)
+                {
+                    int b = 0;
+                    for (int x = 0; x < 6; x++) if (bmp.GetPixel(x, y).R > 128) b |= 0x80 >> x;
+                    cpu.Mem[addr + ch * 8 + y] = (byte)b;
+                }
+            }
+        }
+    }
+}

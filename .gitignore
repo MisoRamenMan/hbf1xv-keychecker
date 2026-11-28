@@ -1,0 +1,8 @@
+# ビルド結果 (.\build.ps1 で作り直せる)
+build/
+
+# ESERAMair から保存した元のファイル (個人の環境のもの)
+backup/
+
+# sjasmplus に付属のサンプル (使わない)
+tools/sjasmplus/examples/
