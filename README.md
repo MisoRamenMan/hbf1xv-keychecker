@@ -1,6 +1,6 @@
 # HB-F1XV KEYチェッカー
 
-Sony HB-F1XV（と HB-F1XD / F1XDJ / F1XDmk2 / F1II などの F1 ファミリー）向けの、キーボードとジョイパッドの入力チェッカーです。
+Sony HB-F1XV（と HB-F1XD / F1XDJ / F1XDmk2）向けの、キーボードとジョイパッドの入力チェッカーです。
 
 ## できること
 
@@ -20,7 +20,7 @@ Sony HB-F1XV（と HB-F1XD / F1XDJ / F1XDmk2 / F1II などの F1 ファミリー
 
 ### ディスクイメージ（DSK）で
 
-`build\keychk.dsk`（720KB 2DD）を MegaRAM ディスク・FDD エミュレータなどで読ませて起動すると、`AUTOEXEC.BAS` で自動的に始まります。
+`build\keychk.dsk`（720KB 2DD）を MegaRAM ディスク・FDDにコピーで読ませて起動すると、`AUTOEXEC.BAS` で自動的に始まります。
 
 ### ファイルで（Nextor / ESERAMair など）
 
