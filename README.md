@@ -70,3 +70,7 @@ RUN"KEYCHK.BAS"
 - `tools/sjasmplus/` … アセンブラ（sjasmplus 1.24.1、BSD 3-Clause）
 - `tools/make-dsk.ps1` … 720KB の DSK を作る
 - `tests/Emu.cs`, `tests/Z80.cs` … エミュレータでの確認（画面のフォントは Windows のもので代用しているので、実機とは見た目が少し違います）
+
+## ライセンス
+
+MIT ライセンスです（[LICENSE](LICENSE)）。同梱しているアセンブラ sjasmplus は BSD 3-Clause です（[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)）。
