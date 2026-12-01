@@ -6,7 +6,7 @@ Version 1.0 — download the disk image from [Releases](https://github.com/MisoR
 
 A keyboard and joypad input checker for the Sony HB-F1XV (and the HB-F1XD / F1XDJ / F1XDmk2), Japanese MSX2/MSX2+ computers.
 
-<img width="621" height="452" alt="HB-F1XV Key Checker screen" src="https://github.com/user-attachments/assets/cf1afbf5-2d3a-4b52-bd19-7e596f69c5ac" />
+<img width="614" height="452" alt="HB-F1XV Key Checker v1.0 on a real HB-F1XV" src="docs/screenshot.png" />
 
 > The on-screen labels use MSX half-width katakana. Quick reference:
 > `KEYﾁｪｯｶｰ` = key checker, `ｼｭｳﾘｮｳ` = quit, `ﾚﾝｼｬ` = rapid fire (Ren-Sha), `ｶﾅ` = KANA key.
