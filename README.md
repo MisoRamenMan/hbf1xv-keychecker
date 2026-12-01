@@ -22,9 +22,9 @@ A keyboard and joypad input checker for the Sony HB-F1XV (and the HB-F1XD / F1XD
 - **PAUSE key:** PAUSE halts the CPU in hardware, so the screen freezes while paused. Pause for 2 seconds or more and then resume: `PAUSE` on screen turns green and a beep plays (it is not part of the 88-key count).
 - **LEDs:** The CAPS and KANA keys toggle the machine's LEDs, and `CAPS` / `ｶﾅ` on screen turn yellow.
 - **Pass messages:** Each part shows its own pass when it is done. There is no mode to choose first, so people without joypads can stop once the keyboard has passed.
-  - When all 88 keys (including the right SHIFT) are green, a green band in the text area says `All keys work properly` and `KEY:88/88` turns green.
+  - When all 88 keys (including the right SHIFT) are green, a green band in the text area says `ALL KEYS WORK PROPERLY` and `KEY:88/88` turns green.
   - When up / down / left / right and A / B on JOY1 or JOY2 are all green, `JOY1 OK` / `JOY2 OK` appears (so a single pad can pass too).
-  - When the keyboard and both pads have all passed, it says `All keys and pads work properly` and `PAD:12/12` turns green.
+  - When the keyboard and both pads have all passed, it says `ALL KEYS AND PADS WORK PROPERLY` and `PAD:12/12` turns green.
   - A fanfare plays on the built-in FM sound (MSX-MUSIC). Models without FM sound (such as the HB-F1XD / F1XDmk2) play it on the PSG instead.
   - The band disappears and the text area comes back the next time you press a character key. PAUSE is not part of the pass.
 - **Quit:** Hold CTRL+STOP for about a second to return to BASIC (the LEDs and screen mode are restored).

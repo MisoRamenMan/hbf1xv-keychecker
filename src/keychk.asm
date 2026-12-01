@@ -701,9 +701,9 @@ cnt_line:
 
 ; ---------------------------------------------------------------------------
 ;  合格の判定 (毎フレーム)
-;   キーボード: 88 キー全部 + 右 SHIFT も緑 -> "All keys work properly" とファンファーレ
+;   キーボード: 88 キー全部 + 右 SHIFT も緑 -> "ALL KEYS WORK PROPERLY" とファンファーレ
 ;   JOY1 / JOY2: それぞれ 6 つ全部 -> "JOY1 OK" と短いファンファーレ
-;   全部: "All keys and pads work properly" とファンファーレ
+;   全部: "ALL KEYS AND PADS WORK PROPERLY" とファンファーレ
 ;  パッドを持っていない人はキーボードの合格で終わりにできる
 check_pass:
         ld      a,(pass_st)
@@ -2015,8 +2015,8 @@ s_kana:     db 0B6h, 0C5h, 0        ; カナ
 s_pause:    db "PAUSE", 0
 s_cntkey:   db "KEY:", 0, "/88", 0
 s_cntpad:   db "PAD:", 0, "/12", 0
-s_kbdok:    db "All keys work properly", 0
-s_allok:    db "All keys and pads work properly", 0
+s_kbdok:    db "ALL KEYS WORK PROPERLY", 0
+s_allok:    db "ALL KEYS AND PADS WORK PROPERLY", 0
 s_joy1ok:   db "JOY1 OK", 0
 s_joy2ok:   db "JOY2 OK", 0
 s_opll:     db "OPLL"
