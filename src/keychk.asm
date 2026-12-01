@@ -29,6 +29,9 @@ RG8SAV      equ 0FFE7h
 RG9SAV      equ 0FFE8h
 CAPST       equ 0FCABh
 SCRMOD      equ 0FCAFh
+RDSLT       equ 000Ch
+WRSLT       equ 0014h
+EXPTBL      equ 0FCC1h
 
 NKBD        equ 89          ; キーボードの項目数 (右 SHIFT を含む)
 NKEYS       equ NKBD + 12   ; + パッド 6x2
@@ -128,6 +131,7 @@ start:
         neg
         ld      (kana_on),a     ; bit7 = 0 なら かな LED 点灯
         call    calc_r15
+        call    detect_fm       ; FM 音源 (MSX-MUSIC) があれば合格の音に使う
 
         ld      a,(RG8SAV)
         or      02h             ; スプライトを止める (VDP コマンドも少し速くなる)
@@ -148,12 +152,13 @@ start:
         call    wrvdp
 
         call    draw_static
+        call    draw_counts
 
         ld      a,8
         ld      e,0
         call    wrpsg
         ld      a,7
-        ld      e,0BEh          ; トーン A だけ。ポート A 入力 / B 出力
+        ld      e,0B8h          ; トーン A/B/C (A = キーの音, B/C = FM がないときの合格の音)。ポート A 入力 / B 出力
         call    wrpsg
 
         ld      hl,SPD_INIT
@@ -175,7 +180,9 @@ main_loop:
 .work:
         call    scan_inputs
         call    process_keys
+        call    check_pass
         call    sound_tick
+        call    fan_tick
         call    check_pause
         ld      a,(need_counts)
         or      a
@@ -201,6 +208,7 @@ do_exit:
         and     02h
         jr      nz,.w
         call    vdp_wait
+        call    fan_stop
         ld      a,8
         ld      e,0
         call    wrpsg
@@ -646,21 +654,480 @@ rf_pos:     db 132, STAT2_Y                 ; SPACE
             db 212, PADY + 26               ; JOY2 A
 
 ; キー / パッドの確認済みの数
+;  合格したら緑の地に黒字 (キーボードは 88 キー全部、パッドは JOY1 と JOY2 の両方)
 draw_counts:
         xor     a
         ld      (need_counts),a
         ld      a,(cnt_kbd)
+        ld      e,a
+        ld      a,(pass_st)
+        and     1
+        ld      bc,136 << 8 | STAT1_Y
+        ld      hl,s_cntkey
+        call    cnt_line
+        ld      a,(cnt_pad)
+        ld      e,a
+        ld      a,(pass_st)
+        and     6
+        xor     6               ; 0 = 両方合格
+        sub     1
+        sbc     a,a             ; 両方合格なら 0FFh
+        ld      bc,196 << 8 | STAT1_Y
+        ld      hl,s_cntpad
+        ; fall through
+
+; A = 合格 (0 以外), E = 数, BC = 位置, HL = "KEY:", 0, "/88", 0
+cnt_line:
+        push    hl
+        push    bc
+        push    af
+        ld      a,e
         call    fmt_num
-        ld      bc,160 << 8 | STAT1_Y
-        call    at_white
+        pop     af
+        pop     bc
+        or      a
+        ld      a,WHITE
+        jr      z,.c
+        ld      a,C_BLACK << 4 | C_LGREEN
+.c:     call    at_color
+        pop     hl
+        call    draw_str
+        push    hl
         ld      hl,numbuf + 1
         call    draw_str
-        ld      a,(cnt_pad)
-        call    fmt_num
-        ld      bc,220 << 8 | STAT1_Y
-        call    at_white
-        ld      hl,numbuf + 1
+        pop     hl
+        inc     hl
         jp      draw_str
+
+; ---------------------------------------------------------------------------
+;  合格の判定 (毎フレーム)
+;   キーボード: 88 キー全部 + 右 SHIFT も緑 -> "All keys work properly" とファンファーレ
+;   JOY1 / JOY2: それぞれ 6 つ全部 -> "JOY1 OK" と短いファンファーレ
+;   全部: "All keys and pads work properly" とファンファーレ
+;  パッドを持っていない人はキーボードの合格で終わりにできる
+check_pass:
+        ld      a,(pass_st)
+        ld      c,a
+        bit     0,c
+        jr      nz,.j1
+        ld      a,(cnt_kbd)
+        cp      KBD_TOTAL
+        jr      c,.j1
+        ld      a,(shift_cnt)
+        cp      2
+        jr      c,.j1
+        set     0,c
+        push    bc
+        ld      hl,s_kbdok
+        call    show_banner
+        ld      hl,fan_long
+        call    fan_start
+        pop     bc
+.j1:    bit     1,c
+        jr      nz,.j2
+        ld      hl,keystate + NKBD
+        call    pad_full
+        jr      nz,.j2
+        set     1,c
+        push    bc
+        ld      bc,40 << 8 | PADY + 1
+        ld      hl,s_joy1ok
+        call    .ok
+        pop     bc
+.j2:    bit     2,c
+        jr      nz,.all
+        ld      hl,keystate + NKBD + 6
+        call    pad_full
+        jr      nz,.all
+        set     2,c
+        push    bc
+        ld      bc,168 << 8 | PADY + 1
+        ld      hl,s_joy2ok
+        call    .ok
+        pop     bc
+.all:   ld      a,c
+        cp      07h             ; bit3 がまだで、ほかは全部合格
+        jr      nz,.st
+        set     3,c
+        push    bc
+        ld      hl,s_allok
+        call    show_banner
+        ld      hl,fan_long
+        call    fan_start
+        pop     bc
+.st:    ld      a,(pass_st)
+        cp      c
+        ret     z
+        ld      a,c
+        ld      (pass_st),a
+        ld      a,1
+        ld      (need_counts),a
+        ret
+.ok:    ld      a,C_BLACK << 4 | C_LGREEN
+        call    at_color
+        call    draw_str
+        ld      hl,fan_short
+        jp      fan_start
+
+; HL = パッドの 6 項目の状態。全部確認済みなら Z
+pad_full:
+        ld      b,6
+.l:     ld      a,(hl)
+        or      a
+        jr      z,.no
+        inc     hl
+        djnz    .l
+        xor     a
+        ret                     ; Z
+.no:    or      1
+        ret                     ; NZ
+
+; 入力欄を緑にして真ん中にメッセージ (HL)。次に文字を打つと消える
+show_banner:
+        push    hl
+        call    reset_text
+        ld      a,C_LGREEN
+        call    fill_text
+        pop     hl
+        push    hl
+        ld      b,0
+.len:   ld      a,(hl)
+        or      a
+        jr      z,.lend
+        inc     b
+        inc     hl
+        jr      .len
+.lend:  ld      a,b
+        add     a,a
+        add     a,b
+        add     a,a             ; 文字数 * 6
+        neg                     ; 256 - 幅
+        srl     a
+        inc     a
+        ld      (dc_x),a
+        ld      a,TEXT_Y + 8
+        ld      (dc_y),a
+        ld      a,C_BLACK << 4 | C_LGREEN
+        ld      (dc_col),a
+        pop     hl
+        call    draw_str
+        ld      a,1
+        ld      (banner_on),a
+        ret
+
+; 帯を消して入力欄を空に戻す
+clear_text:
+        call    reset_text
+        ld      a,C_BLACK
+        ; fall through
+; 入力欄を A の色で塗る
+fill_text:
+        ld      (rc_c),a
+        xor     a
+        ld      (rc_x),a
+        ld      (rc_w),a                ; 0 = 256
+        ld      (banner_on),a
+        ld      a,TEXT_TOP
+        ld      (rc_y),a
+        ld      a,212 - TEXT_TOP
+        ld      (rc_h),a
+        jp      lmmv
+
+reset_text:
+        ld      hl,text_buf
+        ld      de,text_buf + 1
+        ld      bc,TEXT_COLS * TEXT_LINES - 1
+        ld      (hl),' '
+        ldir
+        xor     a
+        ld      (tx_col),a
+        ld      (tx_line),a
+        ret
+
+; ---------------------------------------------------------------------------
+;  合格のファンファーレ。FM 音源 (MSX-MUSIC の OPLL, ポート 7Ch / 7Dh) があればそれで、
+;  なければ PSG のトーン B / C で鳴らす。1 フレームに 1 回 fan_tick を呼ぶ
+;  楽譜: 長さ (フレーム, 0 = 終わり), 3 声の音 (オクターブ * 12 + 半音, 0 = 休み, HOLD = そのまま)
+
+; MSX-MUSIC を探す: どこかのスロットの 401Ch に "OPLL" があれば使う。
+; 本体内蔵 ("APRL") はそのまま使える。FM-PAC など ("PAC2" ほか) は 7FF6h の bit0 で I/O を有効にする
+detect_fm:
+        ld      c,0
+.p:     ld      hl,EXPTBL
+        ld      e,c
+        ld      d,0
+        add     hl,de
+        ld      a,(hl)
+        and     80h
+        or      c
+        ld      b,a             ; スロット番号 (拡張なら bit7 + 拡張スロット 0)
+.s:     push    bc
+        ld      a,b
+        call    .chk
+        pop     bc
+        ret     c
+        bit     7,b
+        jr      z,.np
+        ld      a,b
+        add     a,4
+        ld      b,a
+        and     0Ch
+        jr      nz,.s
+.np:    inc     c
+        ld      a,c
+        cp      4
+        jr      c,.p
+        ret
+.chk:   ld      (fm_slot),a
+        ld      hl,401Ch
+        ld      de,s_opll
+        call    .cmp4
+        jr      nz,.no
+        ld      hl,4018h
+        ld      de,s_aprl
+        call    .cmp4
+        jr      z,.ok
+        ld      a,(fm_slot)
+        ld      hl,7FF6h
+        call    RDSLT
+        or      1
+        ld      e,a
+        ld      a,(fm_slot)
+        ld      hl,7FF6h
+        call    WRSLT
+.ok:    ld      a,1
+        ld      (fm_on),a
+        ld      a,0Eh           ; リズムを止める
+        ld      e,0
+        call    fm_wr
+        ld      b,0
+.ko:    ld      a,20h           ; 全チャンネルの音を止める
+        add     a,b
+        ld      e,0
+        call    fm_wr
+        inc     b
+        ld      a,b
+        cp      9
+        jr      c,.ko
+        ld      hl,fm_inst
+        ld      b,0
+.in:    ld      a,30h           ; 音色と音量
+        add     a,b
+        ld      e,(hl)
+        call    fm_wr
+        inc     hl
+        inc     b
+        ld      a,b
+        cp      3
+        jr      c,.in
+        scf
+        ret
+.no:    or      a
+        ret
+; スロット (fm_slot) の HL からの 4 バイトが DE の文字列と同じなら Z
+.cmp4:  ld      b,4
+.cl:    push    bc
+        push    de
+        ld      a,(fm_slot)
+        call    RDSLT
+        pop     de
+        pop     bc
+        ex      de,hl
+        cp      (hl)
+        ex      de,hl
+        ret     nz
+        inc     hl
+        inc     de
+        djnz    .cl
+        ret
+
+; OPLL に書く: A = レジスタ, E = 値 (書いたあとは 84 クロック以上待つ)
+fm_wr:
+        out     (7Ch),a
+        ld      a,e
+        out     (7Dh),a
+        push    bc
+        ld      b,6
+.w:     djnz    .w
+        pop     bc
+        ret
+
+; HL = 楽譜
+fan_start:
+        ld      (fan_ptr),hl
+        ld      a,1
+        ld      (fan_tmr),a
+        ret
+
+fan_tick:
+        ld      hl,(fan_ptr)
+        ld      a,h
+        or      l
+        ret     z
+        ld      a,(fan_vol)     ; PSG のときは少しずつ小さく
+        cp      10
+        jr      c,.nd
+        dec     a
+        ld      (fan_vol),a
+        call    fan_psgvol
+.nd:    ld      hl,fan_tmr
+        dec     (hl)
+        ret     nz
+        ld      hl,(fan_ptr)
+        ld      a,(hl)
+        or      a
+        jr      z,fan_stop
+        ld      (fan_tmr),a
+        inc     hl
+        ld      b,0
+.ch:    ld      a,(hl)
+        push    hl
+        push    bc
+        call    fan_note
+        pop     bc
+        pop     hl
+        inc     hl
+        inc     b
+        ld      a,b
+        cp      3
+        jr      c,.ch
+        ld      (fan_ptr),hl
+        ld      a,13
+        ld      (fan_vol),a
+        jr      fan_psgvol
+
+; 鳴らし終わり / 終了時: 音を止める (FM は余韻が残るよう key off だけ)
+fan_stop:
+        ld      hl,0
+        ld      (fan_ptr),hl
+        xor     a
+        ld      (fan_vol),a
+        call    fan_psgvol
+        ld      a,(fm_on)
+        or      a
+        ret     z
+        ld      b,0
+.l:     call    fm_keyoff
+        inc     b
+        ld      a,b
+        cp      3
+        jr      c,.l
+        ret
+
+; PSG のトーン B / C の音量 = fan_vol (FM のときは使わない)
+fan_psgvol:
+        ld      a,(fm_on)
+        or      a
+        ret     nz
+        ld      a,(fan_vol)
+        ld      e,a
+        ld      a,9
+        call    wrpsg
+        ld      a,10
+        jp      wrpsg
+
+; FM チャンネル B の key off (音の高さはそのまま)
+fm_keyoff:
+        ld      hl,fm_hi
+        ld      e,b
+        ld      d,0
+        add     hl,de
+        ld      a,(hl)
+        and     0EFh
+        ld      e,a
+        ld      a,20h
+        add     a,b
+        jp      fm_wr
+
+HOLD        equ 0FFh
+
+; A = 音, B = 声 (0-2)
+fan_note:
+        cp      HOLD
+        ret     z
+        ld      c,a
+        ld      a,(fm_on)
+        or      a
+        jr      z,.psg
+        call    fm_keyoff
+        ld      a,c
+        or      a
+        ret     z               ; 休み
+        call    .split          ; D = オクターブ, HL = 表の位置
+        push    de
+        ld      de,fm_ftab
+        add     hl,de
+        pop     de
+        ld      a,10h           ; F-Number 下位
+        add     a,b
+        ld      e,(hl)
+        call    fm_wr
+        inc     hl
+        ld      a,d             ; ブロック = オクターブ
+        add     a,a
+        or      (hl)            ; F-Number bit8
+        or      10h             ; key on
+        ld      e,a
+        push    hl
+        ld      hl,fm_hi
+        ld      a,l
+        add     a,b
+        ld      l,a
+        jr      nc,.h
+        inc     h
+.h:     ld      (hl),e
+        pop     hl
+        ld      a,20h
+        add     a,b
+        jp      fm_wr
+.psg:   ld      a,b             ; PSG は上の 2 声だけ (B, C)
+        cp      2
+        ret     nc
+        ld      a,c
+        or      a
+        ret     z
+        call    .split
+        push    de
+        ld      de,psg_ptab
+        add     hl,de
+        pop     de
+        ld      e,(hl)
+        inc     hl
+        ld      h,(hl)
+        ld      l,e             ; オクターブ 4 の周期
+.o:     ld      a,d
+        cp      4
+        jr      z,.set
+        jr      c,.lo
+        srl     h
+        rr      l
+        dec     d
+        jr      .o
+.lo:    add     hl,hl
+        inc     d
+        jr      .o
+.set:   ld      a,b
+        add     a,a
+        add     a,2             ; R#2 / R#4
+        ld      c,a
+        ld      e,l
+        call    wrpsg
+        ld      a,c
+        inc     a
+        ld      e,h
+        jp      wrpsg
+; C = 音 -> D = オクターブ, HL = 半音 * 2
+.split: ld      a,c
+        ld      d,0
+.sp:    cp      12
+        jr      c,.sd
+        sub     12
+        inc     d
+        jr      .sp
+.sd:    add     a,a
+        ld      l,a
+        ld      h,0
+        ret
 
 ; ---------------------------------------------------------------------------
 ;  PAUSE キー: 本体の PAUSE は CPU を止めるので、キーとしては読めない。
@@ -809,6 +1276,9 @@ draw_leds:
 ;  入力文字の欄
 put_char:
         ld      (pc_ch),a
+        ld      a,(banner_on)   ; 合格の帯が出ていたら消してから書く
+        or      a
+        call    nz,clear_text
         call    buf_ptr         ; カーソルを消す
         call    draw_at_cursor
         ld      a,(pc_ch)
@@ -941,13 +1411,8 @@ draw_static:
         ld      (rc_c),a
         call    lmmv
         ; 入力欄 (黒)
-        ld      a,TEXT_TOP
-        ld      (rc_y),a
-        ld      a,212 - TEXT_TOP
-        ld      (rc_h),a
         ld      a,C_BLACK
-        ld      (rc_c),a
-        call    lmmv
+        call    fill_text
 
         ld      hl,st_texts
 .t:     ld      a,(hl)
@@ -1379,8 +1844,6 @@ st_texts:
         db 48, PADY + 26, WHITE, "A", 0DAh, 0DDh, 0BCh, 0ACh, ":00/s", 0    ; Aレンシャ
         db 176, PADY + 26, WHITE, "A", 0DAh, 0DDh, 0BCh, 0ACh, ":00/s", 0
         db 0, STAT1_Y, WHITE, "SPEED:100%", 0
-        db 136, STAT1_Y, WHITE, "KEY:00/88", 0
-        db 196, STAT1_Y, WHITE, "PAD:00/12", 0
         db 0, STAT2_Y, WHITE, "LAST:", 0
         db 72, STAT2_Y, WHITE, "SPACE", 0DAh, 0DDh, 0BCh, 0ACh, ":00/s", 0    ; レンシャ
         db 0FFh
@@ -1550,6 +2013,38 @@ s_graph:    db "GRAPH", 0
 s_space:    db "SPACE", 0
 s_kana:     db 0B6h, 0C5h, 0        ; カナ
 s_pause:    db "PAUSE", 0
+s_cntkey:   db "KEY:", 0, "/88", 0
+s_cntpad:   db "PAD:", 0, "/12", 0
+s_kbdok:    db "All keys work properly", 0
+s_allok:    db "All keys and pads work properly", 0
+s_joy1ok:   db "JOY1 OK", 0
+s_joy2ok:   db "JOY2 OK", 0
+s_opll:     db "OPLL"
+s_aprl:     db "APRL"
+
+; FM の音色 << 4 | 音量 (0 が最大): 1 声 = トランペット, 2 声 = ホルン, 3 声 = シンセベース
+fm_inst:    db 7 << 4 | 1, 9 << 4 | 3, 13 << 4 | 2
+; OPLL の F-Number (C から B。ブロック = オクターブで、ブロック 4 の C = 261.6Hz)
+fm_ftab:    dw 172, 183, 194, 205, 217, 230, 244, 258, 274, 290, 307, 326
+; PSG の周期 (オクターブ 4 の C から B。111861 / 周波数)
+psg_ptab:   dw 428, 404, 381, 360, 339, 320, 302, 285, 269, 254, 240, 226
+
+; 長さ, 1 声 (メロディ), 2 声 (和音), 3 声 (ベース)。音 = オクターブ * 12 + 半音 (C=0 ... B=11)
+fan_long:
+        db 5, 4*12+7, 4*12+4, 3*12+0
+        db 5, 5*12+0, 4*12+7, HOLD
+        db 5, 5*12+4, 5*12+0, HOLD
+        db 10, 5*12+7, 5*12+4, HOLD
+        db 5, 5*12+5, 5*12+2, 2*12+7
+        db 5, 5*12+9, 5*12+5, HOLD
+        db 10, 5*12+7, 4*12+11, HOLD
+        db 45, 6*12+0, 5*12+4, 3*12+0
+        db 0
+fan_short:
+        db 5, 5*12+4, 5*12+0, 3*12+0
+        db 5, 5*12+7, 5*12+4, HOLD
+        db 16, 6*12+0, 5*12+7, HOLD
+        db 0
 
 save_sp:    dw 0
             db 0            ; BLOAD 終端番地の解釈違い対策の詰め物
@@ -1608,6 +2103,14 @@ rtc_prev:   ds 2
 rtc_mode:   ds 1
 rtc_sec:    ds 1
 pause_seen: ds 1
+pass_st:    ds 1           ; 合格: bit0 キーボード / bit1 JOY1 / bit2 JOY2 / bit3 全部
+banner_on:  ds 1
+fm_on:      ds 1
+fm_slot:    ds 1
+fm_hi:      ds 3
+fan_ptr:    ds 2
+fan_tmr:    ds 1
+fan_vol:    ds 1
 var_end:
 text_buf:   ds TEXT_COLS * TEXT_LINES
             assert $ < 0C000h

@@ -17,5 +17,8 @@ if ($Test) {
     if ($LASTEXITCODE -ne 0) { throw 'Emu.exe build failed' }
     & .\build\Emu.exe build\KEYCHK.BIN build
     if ($LASTEXITCODE -ne 0) { Write-Host 'emulator test FAILED' -ForegroundColor Red; exit 1 }
+    Write-Host '--- FM 音源なし (PSG でファンファーレ) ---'
+    & .\build\Emu.exe build\KEYCHK.BIN build nofm
+    if ($LASTEXITCODE -ne 0) { Write-Host 'emulator test (no FM) FAILED' -ForegroundColor Red; exit 1 }
     Write-Host 'emulator test passed (画面: build\preview-*.png)' -ForegroundColor Green
 }

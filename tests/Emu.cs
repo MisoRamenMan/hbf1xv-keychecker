@@ -29,6 +29,10 @@ public static class Emu
     static bool frameFlag;
     static bool chgmodCalled;
     static List<int> beeps = new List<int>();
+    static bool hasFm = true;
+    const int FmSlot = 2;                   // MSX-MUSIC ("APRLOPLL") があるスロット
+    static int fmSel, fmKeyOns, psgFanNotes;
+    static byte[] fmReg = new byte[64];
     const int FrameCycles = 24000;          // このエミュレータの Cycles は大まかなので目安
     const ushort Sentinel = 0xFFFE;
     static int failures;
@@ -43,6 +47,8 @@ public static class Emu
     {
         byte[] bin = File.ReadAllBytes(args[0]);
         string outDir = args[1];
+        hasFm = !(args.Length > 2 && args[2] == "nofm");
+        string sfx = hasFm ? "" : "-nofm";
         int start = bin[1] | bin[2] << 8, end = bin[3] | bin[4] << 8, exec = bin[5] | bin[6] << 8;
         Array.Copy(bin, 7, cpu.Mem, start, bin.Length - 7);
         Console.WriteLine("KEYCHK.BIN: {0:X4}-{1:X4} exec {2:X4} ({3} bytes)", start, end, exec, bin.Length - 7);
@@ -89,8 +95,48 @@ public static class Emu
         script[f + 1] = () => keys[3] &= unchecked((byte)~0x02);
         f += 5;
         int pauseFrame = f;
-        script[f] = () => { pauseBefore = cpu.Mem[Sym("pause_seen")]; rtcExtra += 5; };   // CPU が 5 秒止まったことにする
+        string textMid = null; int kbdMid = -1, padMid = -1, passMid = -1;
+        script[f] = () =>
+        {
+            pauseBefore = cpu.Mem[Sym("pause_seen")]; rtcExtra += 5;    // CPU が 5 秒止まったことにする
+            textMid = Encoding.ASCII.GetString(cpu.Mem, Sym("text_buf"), 42 * 2);
+            kbdMid = cpu.Mem[Sym("cnt_kbd")]; padMid = cpu.Mem[Sym("cnt_pad")]; passMid = cpu.Mem[Sym("pass_st")];
+        };
         f += 10;
+        // 合格: キーボードを全部押す (keytab の順。右 SHIFT は左と同じなので飛ばす)
+        int kt = Sym("keytab");
+        for (int i = 0; i < 89; i++)
+        {
+            int e = kt + i * 13;
+            if ((cpu.Mem[e + 12] & 1) != 0) continue;
+            tap(cpu.Mem[e + 4], cpu.Mem[e + 5], 3);
+        }
+        f += 10;
+        int kbdPassFrame = f;
+        int passAfterKbd = -1, bannerAfterKbd = -1, keyOnsAfterKbd = -1, psgAfterKbd = -1;
+        script[f] = () => { passAfterKbd = cpu.Mem[Sym("pass_st")]; bannerAfterKbd = cpu.Mem[Sym("banner_on")]; keyOnsAfterKbd = fmKeyOns; psgAfterKbd = psgFanNotes; };
+        f += 2;
+        // パッド: JOY1 の 6 つ、続いて JOY2 の 6 つ
+        int passAfterJoy1 = -1;
+        for (int p = 0; p < 2; p++)
+        {
+            for (int b = 0; b < 6; b++) { int pp = p, bb = b; script[f] = () => joy[pp] = (byte)(1 << bb); script[f + 3] = () => joy[pp] = 0; f += 6; }
+            f += 4;
+            if (p == 0) script[f] = () => passAfterJoy1 = cpu.Mem[Sym("pass_st")];
+            f += 2;
+        }
+        f += 120;       // ファンファーレが終わるまで
+        int allPassFrame = f;
+        int passAll = -1, bannerAll = -1, fanPtrEnd = -1;
+        script[f] = () => { passAll = cpu.Mem[Sym("pass_st")]; bannerAll = cpu.Mem[Sym("banner_on")]; fanPtrEnd = cpu.Mem[Sym("fan_ptr")] | cpu.Mem[Sym("fan_ptr") + 1]; };
+        f += 2;
+        // 帯が出ているところで文字を打つと帯が消える
+        int typedAfter = f;
+        tap(2, 0x40, 3);    // A
+        f += 4;
+        int bannerAfterType = -1; string textAfter = null;
+        script[f] = () => { bannerAfterType = cpu.Mem[Sym("banner_on")]; textAfter = Encoding.ASCII.GetString(cpu.Mem, Sym("text_buf"), 42); };
+        f += 4;
         int exitFrame = f;
         script[f] = () => { keys[6] |= 0x02; keys[7] |= 0x10; };
         script[f + 50] = () => { keys[6] &= 0xFD; keys[7] &= 0xEF; };
@@ -118,7 +164,9 @@ public static class Emu
                 Action a;
                 if (baseFrame >= 0 && frame - baseFrame == afterShift1) rightAfter1 = cpu.Mem[Sym("keystate") + 63];
                 if (baseFrame >= 0 && script.TryGetValue(frame - baseFrame, out a)) a();
-                if (baseFrame >= 0 && frame - baseFrame == shotFrame) Render(Path.Combine(outDir, "preview-used.png"));
+                if (baseFrame >= 0 && frame - baseFrame == shotFrame && hasFm) Render(Path.Combine(outDir, "preview-used.png"));
+                if (baseFrame >= 0 && frame - baseFrame == kbdPassFrame + 1) Render(Path.Combine(outDir, "preview-kbdpass" + sfx + ".png"));
+                if (baseFrame >= 0 && frame - baseFrame == allPassFrame + 1) Render(Path.Combine(outDir, "preview-allpass" + sfx + ".png"));
                 if (baseFrame >= 0 && frame - baseFrame > turboStart && frame - baseFrame < turboStart + 140) rateAtTurbo = Math.Max(rateAtTurbo, cpu.Mem[Sym("rf_cnt")]);
                 if (baseFrame >= 0 && frame - baseFrame > turboBStart && frame - baseFrame < turboBStart + 140) rateB = Math.Max(rateB, cpu.Mem[Sym("rf_cnt") + 1]);
                 if (baseFrame >= 0 && frame - baseFrame > exitFrame + 400) { Console.WriteLine("did not exit"); return 1; }
@@ -127,14 +175,25 @@ public static class Emu
         Console.WriteLine("exited at frame {0} ({1} steps)", frame, steps);
 
         // 確認
-        string text = Encoding.ASCII.GetString(cpu.Mem, Sym("text_buf"), 42 * 2);
+        string text = textMid;
         Console.WriteLine("text line0: [" + text.Substring(0, 42).TrimEnd() + "]");
         Console.WriteLine("text line1: [" + text.Substring(42).TrimEnd() + "]");
         Check(text.Substring(0, 42).TrimEnd() == "Hi MSX", "入力欄 1 行目 = \"Hi MSX\"");
         Check(text.Substring(42).StartsWith("12F7+ "), "入力欄 2 行目 = \"12F7+\" + 連射の SPACE (BS・CAPS・テンキー)");
-        int kbd = cpu.Mem[Sym("cnt_kbd")], pad = cpu.Mem[Sym("cnt_pad")];
+        int kbd = kbdMid, pad = padMid;
         Console.WriteLine("tested keys {0}, pad {1}", kbd, pad);
-        Check(kbd == 19, "確認済みキー数 19 (SHIFT H I SPACE M S X RET 1 2 3 BS CAPS F テンキー7 + D CTRL STOP。右 SHIFT は数えない)");
+        Check(passMid == 0, "途中ではまだ合格にならない (" + passMid + ")");
+        Check(passAfterKbd == 1, "88 キー全部でキーボード合格 (pass_st=" + passAfterKbd + ")");
+        Check(bannerAfterKbd == 1, "キーボード合格で入力欄に帯を出す");
+        if (hasFm) Check(keyOnsAfterKbd > 0, "FM 音源でファンファーレ (key on " + keyOnsAfterKbd + " 回)");
+        else Check(psgAfterKbd > 0 && fmKeyOns == 0, "FM がないときは PSG でファンファーレ (" + psgAfterKbd + " 音, FM " + fmKeyOns + ")");
+        Check(passAfterJoy1 == 3, "JOY1 の 6 つで JOY1 合格 (pass_st=" + passAfterJoy1 + ")");
+        Check(passAll == 15, "JOY2 も終わると全部合格 (pass_st=" + passAll + ")");
+        Check(bannerAll == 1 && fanPtrEnd == 0, "全部合格の帯が出て、ファンファーレは鳴り終わる");
+        Check(bannerAfterType == 0 && textAfter.TrimEnd() == "a", "文字を打つと帯が消えて入力欄に戻る ([" + (textAfter ?? "").TrimEnd() + "])");
+        if (hasFm) Check(fmReg[0x20] == (fmReg[0x20] & 0xEF) && fmReg[0x21] == (fmReg[0x21] & 0xEF), "終了時に FM の音を止める");
+        Check(kbd == 17, "確認済みキー数 17 (SHIFT H I SPACE M S X RET 1 2 3 BS CAPS F テンキー7 + D。右 SHIFT は数えない)");
+        Console.Write("pad states:"); for (int i = 0; i < 12; i++) Console.Write(" " + cpu.Mem[Sym("keystate") + 89 + i]); Console.WriteLine(" cnt_pad=" + cpu.Mem[Sym("cnt_pad")]);
         Check(pad == 5, "確認済みパッド数 5 (1:上 A / 2:下 右 B)");
         Check(rateB >= 13 && rateB <= 17, "JOY1 A の連射 15 回/秒を数える (" + rateB + ")");
         Check(rightAfter1 == 0, "1 回目の SHIFT のあと右 SHIFT はまだ灰色 (" + rightAfter1 + ")");
@@ -219,6 +278,13 @@ public static class Emu
             case 0xA1:
                 psg[psgSel] = v;
                 if (psgSel == 8 && v == 13) beeps.Add(psg[0] | psg[1] << 8);
+                if (psgSel == 3) psgFanNotes++;
+                break;
+            case 0x7C: if (hasFm) fmSel = v & 63; break;
+            case 0x7D:
+                if (!hasFm) break;
+                fmReg[fmSel] = v;
+                if (fmSel >= 0x20 && fmSel <= 0x28 && (v & 0x10) != 0) fmKeyOns++;
                 break;
         }
     }
@@ -271,6 +337,13 @@ public static class Emu
                 else chgmodCalled = true;
                 break;
             case 0x0156: break;
+            case 0x000C:   // RDSLT: スロット A の HL を読む
+                {
+                    int a = cpu.HL - 0x4018;
+                    cpu.A = (hasFm && cpu.A == FmSlot && a >= 0 && a < 8) ? (byte)"APRLOPLL"[a] : (byte)0xFF;
+                    break;
+                }
+            case 0x0014: throw new Exception("WRSLT は内蔵 MSX-MUSIC では呼ばないはず");
             default: throw new Exception("unexpected BIOS call " + pc.ToString("X4"));
         }
         cpu.PC = cpu.Pop();
