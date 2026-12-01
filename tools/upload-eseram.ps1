@@ -1,9 +1,9 @@
 ﻿# ESERAMair に KEYCHK.BIN と KEYCHK.BAS を書き込む (AUTOEXEC.BAS は触らない)
 #  MSX がディスクを読んでいる最中に書き込むと ESERAMair の Pico が止まることがあるので、
 #  MSX は BASIC のプロンプト (Ok) で止めておくこと。
-#  usage: .\tools\upload-eseram.ps1 [-HostName 192.168.1.13] [-Port 8080]
+#  usage: .\tools\upload-eseram.ps1 [-HostName 192.168.1.21] [-Port 8080]
 #  -Autoexec を付けると AUTOEXEC.BAS も KEYチェッカー用に差し替える (元は AUTOEXEC.BAK に残す)
-param([string]$HostName = '192.168.1.13', [int]$Port = 8080, [switch]$Autoexec)
+param([string]$HostName = '192.168.1.21', [int]$Port = 8080, [switch]$Autoexec)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 [Net.ServicePointManager]::Expect100Continue = $false
