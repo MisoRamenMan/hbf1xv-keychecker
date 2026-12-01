@@ -1,33 +1,37 @@
+# HB-F1XV KEYチェッカー (HB-F1XV Key Checker)
 
-# HB-F1XV KEYチェッカー
+**English** | [日本語](README.ja.md)
 
-Sony HB-F1XV（と HB-F1XD / F1XDJ / F1XDmk2）向けの、キーボードとジョイパッドの入力チェッカーです。
+A keyboard and joypad input checker for the Sony HB-F1XV (and the HB-F1XD / F1XDJ / F1XDmk2), Japanese MSX2/MSX2+ computers.
 
-<img width="621" height="452" alt="HYNzgCQbIAIFYGJ" src="https://github.com/user-attachments/assets/cf1afbf5-2d3a-4b52-bd19-7e596f69c5ac" />
+<img width="621" height="452" alt="HB-F1XV Key Checker screen" src="https://github.com/user-attachments/assets/cf1afbf5-2d3a-4b52-bd19-7e596f69c5ac" />
 
-## できること
+> The on-screen labels use MSX half-width katakana. Quick reference:
+> `KEYﾁｪｯｶｰ` = key checker, `ｼｭｳﾘｮｳ` = quit, `ﾚﾝｼｬ` = rapid fire (Ren-Sha), `ｶﾅ` = KANA key.
 
-- **キーボード:** HB-F1XV の実機の配置どおりに、テンキー・カーソルキーを含む 88 キーを表示します（左右の SHIFT も両方あります）。押している間は**赤**、一度でも押したキーは**緑**、まだ押していないキーは灰色です。`KEY:nn/88` で確認済みの数が分かります。
-  - 左右の SHIFT は本体の中で同じ信号なので、プログラムからはどちらを押したか区別できません。押している間は 2 つとも赤くなり、緑は 1 回目の SHIFT で左、2 回目で右が付きます（左→右の順に 1 回ずつ押して確かめてください。数は 1 キーとして数えます）。
-- **入力文字の欄:** 押したキーの文字を画面下に表示します（SHIFT・CAPS 対応、BS で消去、RETURN で改行）。`LAST:` に最後に押したキーの名前を出します。
-- **ジョイパッド:** ジョイポート 1 / 2 の上下左右と A / B ボタン（`PAD:nn/12`）。当時のパッドに合わせて A ボタンを右に置いています。
-- **音:** 押すたびに PSG で音が鳴ります（キーごとに音程が違います）。
-- **スピードコントローラー:** `SPEED:` に CPU の速さを % と棒グラフで表示します。スライダーを遅くすると数値が下がります。
-- **連射（REN-SHA TURBO）:** `SPACEﾚﾝｼｬ:nn/s` に SPACE キー、パッドの `Aﾚﾝｼｬ:nn/s` に A ボタンが 1 秒に押された回数を出します。連射を有効にしてボタンを押し続けると、連射の速さが数値で分かります。
-  - HB-F1XV の連射ターボはパッドの A ボタンにだけ効く（B ボタンには効かない）ので、B の連射は表示しません。
-- **PAUSE キー:** 本体の PAUSE は CPU を止める仕組みなので、押している間は画面も止まります。PAUSE で 2 秒以上止めてから解除すると、動き出したところで画面の `PAUSE` が緑になり音が鳴ります（88 キーの数には入りません）。
-- **LED:** CAPS キー・かなキーを押すと本体の LED が切り替わり、画面の `CAPS` `ｶﾅ` も黄色になります。
-- **終了:** CTRL+STOP を 1 秒ほど押し続けると BASIC に戻ります（LED と画面モードは元に戻します）。
+## Features
 
-## 使い方
+- **Keyboard:** Shows all 88 keys, numpad and cursor keys included, in the real HB-F1XV layout (with both SHIFT keys). A key is **red** while held, **green** once it has been pressed, and gray if it has not been pressed yet. `KEY:nn/88` shows how many keys have been checked.
+  - The left and right SHIFT keys share the same signal inside the machine, so the program cannot tell which one was pressed. Both turn red while either is held; the first SHIFT press turns the left one green and the second press turns the right one green (press left, then right, once each). Together they count as one key.
+- **Typed text area:** Characters you type appear at the bottom of the screen (SHIFT and CAPS aware; BS deletes, RETURN starts a new line). `LAST:` shows the name of the last key pressed.
+- **Joypads:** Up / down / left / right and the A / B buttons on joystick ports 1 and 2 (`PAD:nn/12`). The A button is drawn on the right, like the pads of that era.
+- **Sound:** Every press plays a PSG beep (each key has its own pitch).
+- **Speed controller:** `SPEED:` shows the CPU speed as a percentage and a bar. Moving the slider toward slow lowers the number.
+- **Rapid fire (REN-SHA TURBO):** `SPACEﾚﾝｼｬ:nn/s` shows presses per second for the SPACE key, and `Aﾚﾝｼｬ:nn/s` under each pad shows it for the A button. Turn rapid fire on and hold the button to see its rate.
+  - The HB-F1XV's turbo only affects the pad's A button (not B), so no B rate is shown.
+- **PAUSE key:** PAUSE halts the CPU in hardware, so the screen freezes while paused. Pause for 2 seconds or more and then resume: `PAUSE` on screen turns green and a beep plays (it is not part of the 88-key count).
+- **LEDs:** The CAPS and KANA keys toggle the machine's LEDs, and `CAPS` / `ｶﾅ` on screen turn yellow.
+- **Quit:** Hold CTRL+STOP for about a second to return to BASIC (the LEDs and screen mode are restored).
 
-### ディスクイメージ（DSK）で
+## Usage
 
-`build\keychk.dsk`（720KB 2DD）を MegaRAM ディスク・FDDにコピーで読ませて起動すると、`AUTOEXEC.BAS` で自動的に始まります。
+### From the disk image (DSK)
 
-### ファイルで（Nextor / ESERAMair など）
+Copy `build\keychk.dsk` (720KB 2DD) to a floppy disk or load it on a MegaRAM disk, then boot. It starts automatically via `AUTOEXEC.BAS`.
 
-`KEYCHK.BIN` をディスクに置き、BASIC で次のどちらかを実行します。
+### From files (Nextor, ESERAMair, etc.)
+
+Put `KEYCHK.BIN` on a disk and run either of these in BASIC:
 
 ```
 CLEAR 200,&H8FFF:BLOAD"KEYCHK.BIN",R
@@ -37,43 +41,43 @@ CLEAR 200,&H8FFF:BLOAD"KEYCHK.BIN",R
 RUN"KEYCHK.BAS"
 ```
 
-## 確認のしかた（例）
+## How to check (example)
 
-1. スピードコントローラーを「通常」にして起動する（起動直後の速さを 100% の目安にします）。
-2. キーを全部押して、`KEY:88/88` になり全部緑になるか確かめる。押しても色が変わらないキーは反応していません。押していないのに赤いキーは押しっぱなしになっています。
-3. スピードコントローラーのスライダーを動かして、`SPEED` の数値が下がるか確かめる。
-4. 連射を有効にして SPACE を押し続け、`SPACEﾚﾝｼｬ` の数値が上がるか確かめる（連射を切ると押したままでは 0 になります）。パッドの A も同じです。
-5. PAUSE を押して 2 秒以上待ち（PAUSE ランプが点く）、もう一度押して解除すると、画面の PAUSE が緑になるか確かめる。
-6. CAPS・かなキーで LED が点いたり消えたりするか確かめる。
-7. ジョイポート 1 / 2 にパッドをつなぎ、上下左右と A / B が反応するか確かめる。
+1. Set the speed controller to normal and start the program (the speed right after start is used as the 100% reference).
+2. Press every key and check that it reaches `KEY:88/88` with every key green. A key that does not change color is not responding. A key that is red without being pressed is stuck.
+3. Move the speed controller slider and check that the `SPEED` value drops.
+4. Turn rapid fire on, hold SPACE, and check that `SPACEﾚﾝｼｬ` goes up (with rapid fire off, holding the key gives 0). Do the same for pad A.
+5. Press PAUSE, wait 2 seconds or more (the PAUSE lamp lights), press it again to resume, and check that PAUSE on screen turns green.
+6. Check that the CAPS and KANA keys turn their LEDs on and off.
+7. Connect pads to joystick ports 1 / 2 and check up / down / left / right and A / B.
 
-## 仕組みのメモ
+## How it works
 
-- 割り込みは使わず（DI のまま）、VDP のフレームフラグ（S#0）を見て 60 回/秒で動きます。キーボードは PPI（A9h / AAh）、パッドは PSG の R#14 / R#15 を直接読みます。
-- **PAUSE:** PAUSE は CPU を止めるので、キーとしては読めません。MSX2 の時計 IC（RP5C01）は止まらないので、毎フレーム時計を読み、前の回から 2 秒以上進んでいたら「その間 CPU が止まっていた」として PAUSE が効いたとみなします。
-- **速さ:** 16 フレームに 1 回、1 フレームの間に回せたループの数を数えます。これまでの最大値を 100% として % を出します。スピードコントローラーは CPU だけを遅くするので（VDP の 60Hz はそのまま）、遅くするとループの数が減ります。
-- **連射:** 待ち時間と描画の合間に SPACE と A / B を約 430 回/秒で読み、同じ値が 2 回続いたら確定（チャタリング除け）として、押された回数を 1 秒ごとに表示します。
-- 画面は SCREEN 5（256×212、1 ドットごとに色）で、VDP コマンド（LMMV で塗る・LMMC で文字・HMMM でスクロール）で描きます。そのため MSX2 以降が必要です（F1 ファミリーはすべて MSX2 / 2+）。
-- メモリは 9000h〜（約 3.7KB）＋作業領域だけを使います。メモリマッパーやスロットは切り替えないので、MegaRAM / マッパー RAM の構成や Nextor の BASIC でもそのまま動きます。
+- No interrupts are used (it runs with DI). It runs at 60 Hz by polling the VDP frame flag (S#0). The keyboard is read directly through the PPI (ports A9h / AAh), and the pads through PSG registers R#14 / R#15.
+- **PAUSE:** PAUSE stops the CPU, so it cannot be read as a key. The MSX2 clock chip (RP5C01) keeps running, so the clock is read every frame; if it has advanced 2 seconds or more since the previous pass, the CPU must have been halted, and PAUSE is counted as working.
+- **Speed:** Once every 16 frames it counts how many loop iterations fit in one frame. The highest count seen so far is 100%. The speed controller only slows the CPU (the VDP's 60 Hz stays the same), so slowing it lowers the count.
+- **Rapid fire:** SPACE and pad A / B are sampled about 430 times per second while waiting and between drawing. A value is accepted when it is the same twice in a row (debounce), and the number of presses is shown once per second.
+- The screen is SCREEN 5 (256×212, one color per pixel), drawn with VDP commands (LMMV to fill, LMMC for text, HMMM to scroll). This needs MSX2 or later (the whole F1 family is MSX2 / 2+).
+- It only uses memory from 9000h (about 3.7KB) plus a work area. It never switches the memory mapper or slots, so it works as is with MegaRAM / mapper RAM setups and Nextor BASIC.
 
-## ビルド
+## Build
 
 ```powershell
 .\build.ps1
 ```
 
-`build\KEYCHK.BIN` と `build\keychk.dsk` ができます。`-Test` を付けると、Z80 エミュレータで動かして確認します（キー入力・パッド・連射 15 回/秒・CTRL+STOP での終了を台本どおりに与え、画面を `build\preview-*.png` に描き出します）。
+This creates `build\KEYCHK.BIN` and `build\keychk.dsk`. With `-Test`, it runs the program on a Z80 emulator to check it (feeding scripted key presses, pad input, 15/s rapid fire and a CTRL+STOP exit, and drawing the screen to `build\preview-*.png`).
 
 ```powershell
 .\build.ps1 -Test
 ```
 
-- `src/keychk.asm` … 本体（sjasmplus 用）
-- `disk/AUTOEXEC.BAS` … DSK の自動起動
-- `tools/sjasmplus/` … アセンブラ（sjasmplus 1.24.1、BSD 3-Clause）
-- `tools/make-dsk.ps1` … 720KB の DSK を作る
-- `tests/Emu.cs`, `tests/Z80.cs` … エミュレータでの確認（画面のフォントは Windows のもので代用しているので、実機とは見た目が少し違います）
+- `src/keychk.asm` … main program (for sjasmplus)
+- `disk/AUTOEXEC.BAS` … auto start for the DSK
+- `tools/sjasmplus/` … assembler (sjasmplus 1.24.1, BSD 3-Clause)
+- `tools/make-dsk.ps1` … builds the 720KB DSK
+- `tests/Emu.cs`, `tests/Z80.cs` … emulator checks (the preview uses a Windows font in place of the MSX font, so it looks slightly different from real hardware)
 
-## ライセンス
+## License
 
-MIT ライセンスです（[LICENSE](LICENSE)）。同梱しているアセンブラ sjasmplus は BSD 3-Clause です（[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)）。
+MIT License ([LICENSE](LICENSE)). The bundled assembler sjasmplus is BSD 3-Clause ([THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)).
