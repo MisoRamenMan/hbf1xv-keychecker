@@ -2,6 +2,8 @@
 
 **English** | [日本語](README.ja.md)
 
+Version 1.0 — download the disk image from [Releases](https://github.com/MisoRamenMan/hbf1xv-keychecker/releases).
+
 A keyboard and joypad input checker for the Sony HB-F1XV (and the HB-F1XD / F1XDJ / F1XDmk2), Japanese MSX2/MSX2+ computers.
 
 <img width="621" height="452" alt="HB-F1XV Key Checker screen" src="https://github.com/user-attachments/assets/cf1afbf5-2d3a-4b52-bd19-7e596f69c5ac" />
@@ -33,7 +35,7 @@ A keyboard and joypad input checker for the Sony HB-F1XV (and the HB-F1XD / F1XD
 
 ### From the disk image (DSK)
 
-Copy `build\keychk.dsk` (720KB 2DD) to a floppy disk or load it on a MegaRAM disk, then boot. It starts automatically via `AUTOEXEC.BAS`.
+Copy `keychk.dsk` (720KB 2DD, from [Releases](https://github.com/MisoRamenMan/hbf1xv-keychecker/releases), or `build\keychk.dsk` if you build it yourself) to a floppy disk or load it on a MegaRAM disk, then boot. It starts automatically via `AUTOEXEC.BAS`.
 
 ### From files (Nextor, ESERAMair, etc.)
 

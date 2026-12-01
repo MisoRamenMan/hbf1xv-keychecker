@@ -1838,6 +1838,7 @@ WHITE       equ C_WHITE << 4 | C_SCREEN
 ; x, y, 色, 文字列 ... 0FFh で終わり
 st_texts:
         db 2, 1, C_LYELLOW << 4 | C_SCREEN, "HB-F1XV KEY", 0C1h, 0AAh, 0AFh, 0B6h, 0B0h, 0   ; チェッカー
+        db 104, 1, C_GRAY << 4 | C_SCREEN, "v1.0", 0
         db 160, 1, C_CYAN << 4 | C_SCREEN, "CTRL+STOP:", 0BCh, 0ADh, 0B3h, 0D8h, 0AEh, 0B3h, 0 ; シュウリョウ
         db 40, PADY + 1, WHITE, "JOY1", 0
         db 168, PADY + 1, WHITE, "JOY2", 0

@@ -2,6 +2,8 @@
 
 [English](README.md) | **日本語**
 
+バージョン 1.0 — ディスクイメージは [Releases](https://github.com/MisoRamenMan/hbf1xv-keychecker/releases) からダウンロードできます。
+
 Sony HB-F1XV（と HB-F1XD / F1XDJ / F1XDmk2）向けの、キーボードとジョイパッドの入力チェッカーです。
 
 <img width="621" height="452" alt="HYNzgCQbIAIFYGJ" src="https://github.com/user-attachments/assets/cf1afbf5-2d3a-4b52-bd19-7e596f69c5ac" />
@@ -30,7 +32,7 @@ Sony HB-F1XV（と HB-F1XD / F1XDJ / F1XDmk2）向けの、キーボードとジ
 
 ### ディスクイメージ（DSK）で
 
-`build\keychk.dsk`（720KB 2DD）を MegaRAM ディスク・FDDにコピーで読ませて起動すると、`AUTOEXEC.BAS` で自動的に始まります。
+`keychk.dsk`（720KB 2DD。[Releases](https://github.com/MisoRamenMan/hbf1xv-keychecker/releases) から、または自分でビルドした `build\keychk.dsk`）を MegaRAM ディスク・FDDにコピーで読ませて起動すると、`AUTOEXEC.BAS` で自動的に始まります。
 
 ### ファイルで（Nextor / ESERAMair など）
 
