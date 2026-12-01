@@ -1,3 +1,4 @@
+<img width="621" height="452" alt="HYNzgCQbIAIFYGJ" src="https://github.com/user-attachments/assets/1df03138-4c7e-440c-9f81-a0900c8a3a67" />
 # HB-F1XV KEYチェッカー
 
 Sony HB-F1XV（と HB-F1XD / F1XDJ / F1XDmk2）向けの、キーボードとジョイパッドの入力チェッカーです。
