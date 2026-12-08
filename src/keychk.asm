@@ -18,6 +18,7 @@
 ;
 ;  画面は SCREEN 5 (256x212, 1 ドットごとに色) で、描画は VDP コマンド
 ;  (LMMV で塗る / LMMC で文字 / HMMM でスクロール)。MSX2 以降で動く。
+;  パレットを HB-F1XV の本体風の色に変え、終了時に標準の色に戻す。
 ;  割り込みは使わず (DI のまま)、VDP の S#0 フレームフラグを見て 60 回/秒で回す。
 ;  メモリマッパーやスロットは触らない (BASIC の状態のまま動く)。
 ; ===========================================================================
@@ -50,37 +51,51 @@ K_CS        equ 7           ; 文字 (SHIFT あり)
 K_PER       equ 8           ; 音程 (PSG の周期)
 K_LBL       equ 10          ; 表示名 (256 未満ならその 1 文字)
 K_FLG       equ 12          ; bit0 = 同じキーの 2 つ目 (右 SHIFT。数えない)
+                            ; bit2 = 灰色の文字キー / bit3 = 名前の下に細長いボタン / bit4 = 黄色 (PAUSE)
 
-; 色番号
+; 色番号 (パレットは xv_pal で本体風に変える)
 C_BLACK     equ 1
 C_LGREEN    equ 3
-C_DBLUE     equ 4
+C_SCREEN    equ 4           ; 本体の濃い灰色
+C_LAMP      equ 6           ; 消えているランプ
 C_CYAN      equ 7
 C_RED       equ 8
-C_LYELLOW   equ 11
+C_KEYBG     equ 9           ; 黒いキーと上のパネル
+C_YELLOW    equ 10          ; PAUSE
+C_LETTER    equ 11          ; 文字キーの灰色
+C_LINE      equ 12          ; パネルのふち
 C_GRAY      equ 14
 C_WHITE     equ 15
-C_SCREEN    equ C_DBLUE
 
 ; 画面の位置
-R0          equ 12          ; キーの段 (16 ドットおき, 高さ 14)
-R1          equ 28
-R2          equ 44
-R3          equ 60
-R4          equ 76
-R5          equ 92
-R6          equ 108
+PANEL_Y     equ 10          ; 上のパネル (速さ・連射・ランプ)
+PANEL_H     equ 20
+PANEL_Y1    equ 12
+PANEL_Y2    equ 21
+LAMP_Y      equ 23
+R0          equ 32          ; F キーの段 (名前 + 細長いボタン)
+R1          equ 50          ; キーの段 (15 ドットおき, 高さ 14)
+R2          equ 65
+R3          equ 80
+R4          equ 95
+R5          equ 110
+T1          equ 35          ; テンキーの段 (1 段目は F キーの高さ)
+T2          equ 50
+T3          equ 65
+T4          equ 80
+CUR_Y       equ 98          ; カーソルキー
 KEY_H       equ 14
-PADY        equ 128
-STAT1_Y     equ 167
-STAT2_Y     equ 176
-TEXT_TOP    equ 186
-TEXT_Y      equ 188
+PILL_H      equ 15
+PADY        equ 134
+STAT1_Y     equ 174
+TEXT_TOP    equ 185
+TEXT_Y      equ 187
 TEXT_X      equ 2
 TEXT_COLS   equ 42
 TEXT_LINES  equ 3
-BAR_X       equ 64
+BAR_X       equ 39
 BAR_W       equ 64
+BAR_LOW     equ 95          ; これより遅いと棒を黄色にする (%)
 
 SPD_INIT    equ 600         ; 速さ 100% の初期値。実際に測った最大値で置き換わる (計算上は約 845)
 SPD_LIMIT   equ 1200        ; これより多いのはフレームの読み落としとみなす
@@ -143,6 +158,8 @@ start:
         ld      b,a
         ld      c,9
         call    wrvdp
+        ld      hl,xv_pal
+        call    set_pal
         ld      b,C_SCREEN      ; 周辺色
         ld      c,7
         call    wrvdp
@@ -227,6 +244,9 @@ do_exit:
         call    wrvdp
         ld      a,(orig_mode)
         call    CHGMOD
+        di
+        ld      hl,std_pal
+        call    set_pal
         call    KILBUF
         ei
         ld      sp,(save_sp)
@@ -576,8 +596,9 @@ update_speed:
         cp      '0'
         jr      nz,.p
         ld      (hl),' '
-.p:     ld      bc,36 << 8 | STAT1_Y
-        call    at_white
+.p:     ld      bc,108 << 8 | PANEL_Y1
+        ld      a,PWHITE
+        call    at_color
         ld      hl,numbuf
         call    draw_str
         ; 棒 (BAR_W ドット)
@@ -596,8 +617,12 @@ update_speed:
         ld      (rc_w),a
         ld      a,BAR_X
         ld      (rc_x),a
+        ld      a,(spd_pct)
+        cp      BAR_LOW
         ld      a,C_LGREEN
-        call    bar_fill
+        jr      nc,.col
+        ld      a,C_YELLOW
+.col:   call    bar_fill
 .rest:  ld      a,(bar_px)
         cp      BAR_W
         ret     nc
@@ -607,12 +632,12 @@ update_speed:
         ld      a,BAR_W
         sub     b
         ld      (rc_w),a
-        ld      a,C_GRAY
+        ld      a,C_BLACK
 bar_fill:
         ld      (rc_c),a
-        ld      a,STAT1_Y + 1
+        ld      a,PANEL_Y1 + 2
         ld      (rc_y),a
-        ld      a,6
+        ld      a,4
         ld      (rc_h),a
         jp      lmmv
 
@@ -639,8 +664,10 @@ update_rates:
         ld      a,(de)
         ld      c,a
         inc     de
+        ld      a,(de)
+        inc     de
         push    de
-        call    at_white
+        call    at_color
         ld      hl,numbuf + 1
         call    draw_str
         pop     de
@@ -649,9 +676,9 @@ update_rates:
         djnz    .l
         ret
 
-rf_pos:     db 132, STAT2_Y                 ; SPACE
-            db 84, PADY + 26                ; JOY1 A
-            db 212, PADY + 26               ; JOY2 A
+rf_pos:     db 64, PANEL_Y2, PWHITE         ; SPACE
+            db 84, PADY + 26, WHITE         ; JOY1 A
+            db 212, PADY + 26, WHITE        ; JOY2 A
 
 ; キー / パッドの確認済みの数
 ;  合格したら緑の地に黒字 (キーボードは 88 キー全部、パッドは JOY1 と JOY2 の両方)
@@ -1249,28 +1276,32 @@ draw_last:
         djnz    .p2
 .end:   xor     a
         ld      (de),a
-        ld      bc,30 << 8 | STAT2_Y
+        ld      bc,30 << 8 | STAT1_Y
         call    at_white
         ld      hl,lastbuf
         jp      draw_str
 
-; CAPS / かな LED の表示 (点灯 = 黒字に黄色)
+; CAP / かな のランプ (点灯 = 赤)
 draw_leds:
+        ld      a,LAMP_Y
+        ld      (rc_y),a
+        ld      a,9
+        ld      (rc_w),a
+        ld      a,3
+        ld      (rc_h),a
+        ld      a,164
+        ld      (rc_x),a
         ld      a,(caps_on)
-        ld      bc,162 << 8 | STAT2_Y
-        call    .col
-        ld      hl,s_caps
-        call    draw_str
+        call    .lamp
+        ld      a,189
+        ld      (rc_x),a
         ld      a,(kana_on)
-        ld      bc,192 << 8 | STAT2_Y
-        call    .col
-        ld      hl,s_kana
-        jp      draw_str
-.col:   or      a
-        ld      a,C_GRAY << 4 | C_SCREEN
+.lamp:  or      a
+        ld      a,C_LAMP
         jr      z,.set
-        ld      a,C_BLACK << 4 | C_LYELLOW
-.set:   jp      at_color
+        ld      a,C_RED
+.set:   ld      (rc_c),a
+        jp      lmmv
 
 ; ---------------------------------------------------------------------------
 ;  入力文字の欄
@@ -1414,6 +1445,43 @@ draw_static:
         ld      a,C_BLACK
         call    fill_text
 
+        ; 上のパネル・ランプ・棒の枠
+        ld      hl,st_rects
+        ld      b,ST_RECTS
+.rc:    push    bc
+        ld      de,rc_x
+        ld      bc,5
+        ldir
+        push    hl
+        call    lmmv
+        pop     hl
+        pop     bc
+        djnz    .rc
+        ; 左下の赤い点 (飾り)
+        ld      a,1
+        ld      (rc_w),a
+        ld      (rc_h),a
+        ld      a,C_RED
+        ld      (rc_c),a
+        ld      b,6
+        ld      c,R5 + 2
+.dy:    ld      a,c
+        ld      (rc_y),a
+        ld      e,1
+.dx:    ld      a,e
+        ld      (rc_x),a
+        push    bc
+        call    lmmv
+        pop     bc
+        inc     e
+        inc     e
+        ld      a,e
+        cp      11
+        jr      c,.dx
+        inc     c
+        inc     c
+        djnz    .dy
+
         ld      hl,st_texts
 .t:     ld      a,(hl)
         cp      0FFh
@@ -1453,6 +1521,8 @@ draw_static:
 
 ; 1 つのキーを描く (黒い枠・角を丸く・中身)
 draw_key:
+        bit     3,(ix + K_FLG)
+        jp      nz,draw_pill
         ld      a,(ix + K_X)
         ld      (rc_x),a
         ld      a,(ix + K_Y)
@@ -1486,16 +1556,27 @@ draw_key:
         xor     a
         ; fall through
 
-; キーの中身と名前: A = 状態
+; キーの中身と名前: A = 状態 (0 = 未確認 / 1 = 確認済み / 2 = 押されている)
 color_key:
-        ld      e,a
-        ld      d,0
         ld      hl,state_colors
+        or      a
+        jr      nz,.st
+        bit     4,(ix + K_FLG)
+        jr      z,.ny
+        ld      a,4             ; 黄色
+        jr      .st
+.ny:    bit     2,(ix + K_FLG)
+        jr      z,.st           ; A = 0: 黒いキー
+        ld      a,3             ; 灰色の文字キー
+.st:    ld      e,a
+        ld      d,0
         add     hl,de
         ld      a,(hl)
         ld      (dc_col),a
         and     0Fh
         ld      (rc_c),a
+        bit     3,(ix + K_FLG)
+        jp      nz,fill_pill
         ld      a,(ix + K_X)
         inc     a
         ld      (rc_x),a
@@ -1509,7 +1590,15 @@ color_key:
         sub     2
         ld      (rc_h),a
         call    lmmv
-        ; 名前を真ん中に
+        ld      a,(ix + K_H)
+        sub     7
+        srl     a
+        add     a,(ix + K_Y)
+        ; fall through
+
+; 名前をキーの幅の真ん中に書く: A = y, 色は (dc_col)
+key_label:
+        ld      (dc_y),a
         call    get_label
         push    hl
         ld      b,0
@@ -1526,22 +1615,79 @@ color_key:
         ld      c,a
         ld      a,(ix + K_W)
         sub     c
+        cp      3
+        jr      c,.x            ; 余りが 2 ドット以下ならそのまま (右の枠を消さない)
         srl     a
-        add     a,(ix + K_X)
         inc     a               ; 字の右 1 ドットは空きなので 1 ドット右へ
+        jr      .ad
+.x:     srl     a
+.ad:    add     a,(ix + K_X)
         ld      (dc_x),a
-        ld      a,(ix + K_H)
-        sub     7
-        srl     a
-        add     a,(ix + K_Y)
-        ld      (dc_y),a
         pop     hl
         jp      draw_str
 
+; F キーの段: 名前の下に細長いボタン (黒い枠)
+draw_pill:
+        ld      a,C_WHITE << 4 | C_SCREEN
+        ld      (dc_col),a
+        ld      a,(ix + K_Y)
+        call    key_label
+        ld      a,C_BLACK
+        ld      (rc_c),a
+        ld      a,(ix + K_X)
+        ld      (rc_x),a
+        ld      a,(ix + K_W)
+        ld      (rc_w),a
+        ld      a,(ix + K_Y)
+        add     a,9
+        ld      (rc_y),a
+        ld      a,5
+        ld      (rc_h),a
+        call    lmmv
+        ld      hl,rc_x
+        inc     (hl)
+        ld      hl,rc_w
+        dec     (hl)
+        dec     (hl)
+        ld      hl,rc_y
+        dec     (hl)
+        ld      a,7
+        ld      (rc_h),a
+        call    lmmv
+        xor     a
+        jp      color_key
+
+; ボタンの中身を (rc_c) で塗る
+fill_pill:
+        ld      a,(ix + K_X)
+        add     a,2
+        ld      (rc_x),a
+        ld      a,(ix + K_W)
+        sub     4
+        ld      (rc_w),a
+        ld      a,(ix + K_Y)
+        add     a,9
+        ld      (rc_y),a
+        ld      a,5
+        ld      (rc_h),a
+        call    lmmv
+        ld      hl,rc_x
+        dec     (hl)
+        ld      hl,rc_w
+        inc     (hl)
+        inc     (hl)
+        ld      hl,rc_y
+        inc     (hl)
+        ld      a,3
+        ld      (rc_h),a
+        jp      lmmv
+
 state_colors:
-        db C_BLACK << 4 | C_GRAY        ; 未確認
+        db C_WHITE << 4 | C_KEYBG       ; 未確認 (黒いキー)
         db C_BLACK << 4 | C_LGREEN      ; 確認済み
         db C_WHITE << 4 | C_RED         ; 押されている
+        db C_WHITE << 4 | C_LETTER      ; 未確認 (灰色の文字キー)
+        db C_BLACK << 4 | C_YELLOW      ; 未確認 (PAUSE)
 
 ; HL = 項目 IX の表示名 (0 終わり)
 get_label:
@@ -1582,6 +1728,16 @@ wrpsg:  ; A = レジスタ, E = 値
         out     (0A0h),a
         ld      a,e
         out     (0A1h),a
+        ret
+
+; パレット 16 色を書く: HL = 表 (R << 4 | B, G の順)
+set_pal:
+        xor     a
+        out     (99h),a
+        ld      a,80h + 16
+        out     (99h),a
+        ld      bc,32 << 8 | 9Ah
+        otir
         ret
 
 ; VDP コマンドの終わりを待つ (S#2 の CE)。終わったら R#15 = 0 に戻す
@@ -1833,28 +1989,93 @@ cust_glyph:
         db 000h, 020h, 040h, 0F8h, 040h, 020h, 000h, 000h   ; 3 = 左
         db 000h, 020h, 010h, 0F8h, 010h, 020h, 000h, 000h   ; 4 = 右
 
+; パレット: 本体風 (色番号の名前は上の C_xxx) と MSX2 の標準の色
+        macro PAL p_r, p_g, p_b
+        db p_r << 4 | p_b, p_g
+        endm
+xv_pal:
+        PAL 0,0,0
+        PAL 0,0,0
+        PAL 1,6,1
+        PAL 3,7,3
+        PAL 2,2,2
+        PAL 2,3,7
+        PAL 4,2,1
+        PAL 2,6,7
+        PAL 7,1,1
+        PAL 1,1,1
+        PAL 7,6,0
+        PAL 3,3,3
+        PAL 4,4,4
+        PAL 6,2,5
+        PAL 5,5,5
+        PAL 7,7,7
+std_pal:
+        PAL 0,0,0
+        PAL 0,0,0
+        PAL 1,6,1
+        PAL 3,7,3
+        PAL 1,1,7
+        PAL 2,3,7
+        PAL 5,1,1
+        PAL 2,6,7
+        PAL 7,1,1
+        PAL 7,3,3
+        PAL 6,6,1
+        PAL 6,6,4
+        PAL 1,4,1
+        PAL 6,2,5
+        PAL 5,5,5
+        PAL 7,7,7
+
 WHITE       equ C_WHITE << 4 | C_SCREEN
+PWHITE      equ C_WHITE << 4 | C_KEYBG      ; 上のパネルの白い文字
+
+; x, y, 幅 (0 = 256), 高さ, 色  (rc_x からの 5 バイトと同じ順)
+st_rects:
+        db 0, PANEL_Y, 0, PANEL_H, C_KEYBG
+        db 0, PANEL_Y, 0, 1, C_LINE
+        db 0, PANEL_Y + PANEL_H - 1, 0, 1, C_BLACK
+        db BAR_X - 1, PANEL_Y1 + 1, BAR_W + 2, 6, C_BLACK
+        db 163, LAMP_Y - 1, 11, 5, C_BLACK      ; CAP
+        db 188, LAMP_Y - 1, 11, 5, C_BLACK      ; かな
+        db 223, LAMP_Y - 1, 11, 5, C_BLACK      ; POWER (飾り。いつも点灯)
+        db 224, LAMP_Y, 9, 3, C_LGREEN
+ST_RECTS    equ ($ - st_rects) / 5
 
 ; x, y, 色, 文字列 ... 0FFh で終わり
 st_texts:
-        db 2, 1, C_LYELLOW << 4 | C_SCREEN, "HB-F1XV KEY", 0C1h, 0AAh, 0AFh, 0B6h, 0B0h, 0   ; チェッカー
-        db 104, 1, C_GRAY << 4 | C_SCREEN, "v1.0", 0
+        db 2, 1, C_WHITE << 4 | C_SCREEN, "HB-F1XV KEY", 0C1h, 0AAh, 0AFh, 0B6h, 0B0h, 0   ; チェッカー
+        db 104, 1, C_GRAY << 4 | C_SCREEN, "v1.1", 0
         db 160, 1, C_CYAN << 4 | C_SCREEN, "CTRL+STOP:", 0BCh, 0ADh, 0B3h, 0D8h, 0AEh, 0B3h, 0 ; シュウリョウ
         db 40, PADY + 1, WHITE, "JOY1", 0
         db 168, PADY + 1, WHITE, "JOY2", 0
         db 48, PADY + 26, WHITE, "A", 0DAh, 0DDh, 0BCh, 0ACh, ":00/s", 0    ; Aレンシャ
         db 176, PADY + 26, WHITE, "A", 0DAh, 0DDh, 0BCh, 0ACh, ":00/s", 0
-        db 0, STAT1_Y, WHITE, "SPEED:100%", 0
-        db 0, STAT2_Y, WHITE, "LAST:", 0
-        db 72, STAT2_Y, WHITE, "SPACE", 0DAh, 0DDh, 0BCh, 0ACh, ":00/s", 0    ; レンシャ
+        db 4, PANEL_Y1, PWHITE, "SPEED", 0
+        db 108, PANEL_Y1, PWHITE, "100%", 0
+        db 4, PANEL_Y2, PWHITE, "SPACE", 0DAh, 0DDh, 0BCh, 0ACh, ":00/s", 0    ; レンシャ
+        db 160, PANEL_Y1, PWHITE, "CAP", 0
+        db 188, PANEL_Y1, PWHITE, 0B6h, 0C5h, 0         ; カナ
+        db 214, PANEL_Y1, PWHITE, "POWER", 0
+        db 0, STAT1_Y, WHITE, "LAST:", 0
         db 0FFh
 
 ; 項目: X, 幅, Y, 高さ, 行, ビット, 文字, SHIFT 文字, 周期, 表示名, フラグ
-        macro KEY p_x, p_w, p_y, p_src, p_mask, p_cn, p_cs, p_lbl
-        db p_x, p_w, p_y, KEY_H, p_src, p_mask, p_cn, p_cs
-        dw 420 - (p_x) + (((p_y) - R0) / 16) * 12
+        macro KEYF p_x, p_w, p_y, p_h, p_src, p_mask, p_cn, p_cs, p_lbl, p_flg
+        db p_x, p_w, p_y, p_h, p_src, p_mask, p_cn, p_cs
+        dw 420 - (p_x) + (((p_y) - R0) / 15) * 12
         dw p_lbl
-        db 0
+        db p_flg
+        endm
+        macro KEY p_x, p_w, p_y, p_src, p_mask, p_cn, p_cs, p_lbl          ; 黒いキー
+        KEYF p_x, p_w, p_y, KEY_H, p_src, p_mask, p_cn, p_cs, p_lbl, 0
+        endm
+        macro KEYL p_x, p_y, p_src, p_mask, p_cn, p_cs, p_lbl               ; 灰色の文字キー
+        KEYF p_x, 12, p_y, KEY_H, p_src, p_mask, p_cn, p_cs, p_lbl, 4
+        endm
+        macro PILL p_x, p_w, p_src, p_mask, p_lbl                           ; 名前の下に細長いボタン
+        KEYF p_x, p_w, R0, PILL_H, p_src, p_mask, 0, 0, p_lbl, 8
         endm
         macro KEYX p_x, p_w, p_y, p_h, p_src, p_mask, p_per, p_lbl, p_flg
         db p_x, p_w, p_y, p_h, p_src, p_mask, 0, 0
@@ -1872,113 +2093,112 @@ st_texts:
         endm
 
 ;  HB-F1XV の配置 (1 キー = 12 ドット)
-;   F1 F2 F3 F4 F5  HOME INS DEL STOP
-;   ESC 1 2 3 4 5 6 7 8 9 0 - ^ ¥ BS        7 8 9 /
-;   TAB  Q W E R T Y U I O P @ [  RET       4 5 6 *
-;   CTRL  A S D F G H J K L ; : ] RET       1 2 3 -
-;   SHIFT  Z X C V B N M , . / _ SHIFT      0 . , +
-;   CAP GRAPH   SPACE    ｶﾅ SELECT            ↑
-;                                          ← ↓ →
+;   F1 F2 F3 F4 F5 HOME INS DEL STOP PAUSE  7 8 9 /
+;   ESC 1 2 3 4 5 6 7 8 9 0 - ^ ¥ BS        4 5 6 *
+;   TAB  Q W E R T Y U I O P @ [  RET       1 2 3 -
+;   CTRL  A S D F G H J K L ; : ] RET       0 . , +
+;   SHIFT  Z X C V B N M , . / _ SHIFT         ↑
+;      CAP GRAPH   SPACE   ｶﾅ SELECT         ← ↓ →
 keytab:
         ; ファンクションキーの段
-        KEY 0, 18, R0, 6, 20h, 0, 0, s_f1
-        KEY 18, 18, R0, 6, 40h, 0, 0, s_f2
-        KEY 36, 18, R0, 6, 80h, 0, 0, s_f3
-        KEY 54, 18, R0, 7, 01h, 0, 0, s_f4
-        KEY 72, 18, R0, 7, 02h, 0, 0, s_f5
-        KEY 98, 30, R0, 8, 02h, 0, 0, s_home
-        KEY 128, 24, R0, 8, 04h, 0, 0, s_ins
-        KEY 152, 24, R0, 8, 08h, 0, 0, s_del
-        KEY 176, 28, R0, 7, 10h, 0, 0, s_stop
+        PILL 0, 14, 6, 20h, s_f1
+        PILL 15, 14, 6, 40h, s_f2
+        PILL 30, 14, 6, 80h, s_f3
+        PILL 45, 14, 7, 01h, s_f4
+        PILL 60, 14, 7, 02h, s_f5
+        PILL 76, 25, 8, 02h, s_home
+        PILL 102, 19, 8, 04h, s_ins
+        PILL 124, 19, 8, 08h, s_del
+        PILL 146, 25, 7, 10h, s_stop
         ; 数字の段
         KEY 0, 24, R1, 7, 04h, 0, 0, s_esc
-        KEY 24, 12, R1, 0, 02h, 31h, 21h, 31h   ; 1 !
-        KEY 36, 12, R1, 0, 04h, 32h, 22h, 32h   ; 2 "
-        KEY 48, 12, R1, 0, 08h, 33h, 23h, 33h   ; 3 #
-        KEY 60, 12, R1, 0, 10h, 34h, 24h, 34h   ; 4 $
-        KEY 72, 12, R1, 0, 20h, 35h, 25h, 35h   ; 5 %
-        KEY 84, 12, R1, 0, 40h, 36h, 26h, 36h   ; 6 &
-        KEY 96, 12, R1, 0, 80h, 37h, 27h, 37h   ; 7 '
-        KEY 108, 12, R1, 1, 01h, 38h, 28h, 38h  ; 8 (
-        KEY 120, 12, R1, 1, 02h, 39h, 29h, 39h  ; 9 )
-        KEY 132, 12, R1, 0, 01h, 30h, 0, 30h    ; 0
-        KEY 144, 12, R1, 1, 04h, 2Dh, 3Dh, 2Dh  ; - =
-        KEY 156, 12, R1, 1, 08h, 5Eh, 7Eh, 5Eh  ; ^ ~
-        KEY 168, 12, R1, 1, 10h, 5Ch, 7Ch, 5Ch  ; ￥ |
+        KEYL 24, R1, 0, 02h, 31h, 21h, 31h   ; 1 !
+        KEYL 36, R1, 0, 04h, 32h, 22h, 32h   ; 2 "
+        KEYL 48, R1, 0, 08h, 33h, 23h, 33h   ; 3 #
+        KEYL 60, R1, 0, 10h, 34h, 24h, 34h   ; 4 $
+        KEYL 72, R1, 0, 20h, 35h, 25h, 35h   ; 5 %
+        KEYL 84, R1, 0, 40h, 36h, 26h, 36h   ; 6 &
+        KEYL 96, R1, 0, 80h, 37h, 27h, 37h   ; 7 '
+        KEYL 108, R1, 1, 01h, 38h, 28h, 38h  ; 8 (
+        KEYL 120, R1, 1, 02h, 39h, 29h, 39h  ; 9 )
+        KEYL 132, R1, 0, 01h, 30h, 0, 30h    ; 0
+        KEYL 144, R1, 1, 04h, 2Dh, 3Dh, 2Dh  ; - =
+        KEYL 156, R1, 1, 08h, 5Eh, 7Eh, 5Eh  ; ^ ~
+        KEYL 168, R1, 1, 10h, 5Ch, 7Ch, 5Ch  ; ￥ |
         KEY 180, 24, R1, 7, 20h, 08h, 08h, s_bs
         ; Q の段
         KEY 0, 30, R2, 7, 08h, 0, 0, s_tab
-        KEY 30, 12, R2, 4, 40h, 'q', 'Q', 'Q'
-        KEY 42, 12, R2, 5, 10h, 'w', 'W', 'W'
-        KEY 54, 12, R2, 3, 04h, 'e', 'E', 'E'
-        KEY 66, 12, R2, 4, 80h, 'r', 'R', 'R'
-        KEY 78, 12, R2, 5, 02h, 't', 'T', 'T'
-        KEY 90, 12, R2, 5, 40h, 'y', 'Y', 'Y'
-        KEY 102, 12, R2, 5, 04h, 'u', 'U', 'U'
-        KEY 114, 12, R2, 3, 40h, 'i', 'I', 'I'
-        KEY 126, 12, R2, 4, 10h, 'o', 'O', 'O'
-        KEY 138, 12, R2, 4, 20h, 'p', 'P', 'P'
-        KEY 150, 12, R2, 1, 20h, 40h, 60h, 40h  ; @ `
-        KEY 162, 12, R2, 1, 40h, 5Bh, 7Bh, 5Bh  ; [ {
-        db 180, 24, R2, 30, 7, 80h, 0Dh, 0Dh    ; RETURN (2 段分の高さ)
+        KEYL 30, R2, 4, 40h, 'q', 'Q', 'Q'
+        KEYL 42, R2, 5, 10h, 'w', 'W', 'W'
+        KEYL 54, R2, 3, 04h, 'e', 'E', 'E'
+        KEYL 66, R2, 4, 80h, 'r', 'R', 'R'
+        KEYL 78, R2, 5, 02h, 't', 'T', 'T'
+        KEYL 90, R2, 5, 40h, 'y', 'Y', 'Y'
+        KEYL 102, R2, 5, 04h, 'u', 'U', 'U'
+        KEYL 114, R2, 3, 40h, 'i', 'I', 'I'
+        KEYL 126, R2, 4, 10h, 'o', 'O', 'O'
+        KEYL 138, R2, 4, 20h, 'p', 'P', 'P'
+        KEYL 150, R2, 1, 20h, 40h, 60h, 40h  ; @ `
+        KEYL 162, R2, 1, 40h, 5Bh, 7Bh, 5Bh  ; [ {
+        db 178, 26, R2, 29, 7, 80h, 0Dh, 0Dh    ; RETURN (2 段分の高さ)
         dw 250, s_ret
         db 0
         ; A の段
-        KEY 0, 36, R3, 6, 02h, 0, 0, s_ctrl
-        KEY 36, 12, R3, 2, 40h, 'a', 'A', 'A'
-        KEY 48, 12, R3, 5, 01h, 's', 'S', 'S'
-        KEY 60, 12, R3, 3, 02h, 'd', 'D', 'D'
-        KEY 72, 12, R3, 3, 08h, 'f', 'F', 'F'
-        KEY 84, 12, R3, 3, 10h, 'g', 'G', 'G'
-        KEY 96, 12, R3, 3, 20h, 'h', 'H', 'H'
-        KEY 108, 12, R3, 3, 80h, 'j', 'J', 'J'
-        KEY 120, 12, R3, 4, 01h, 'k', 'K', 'K'
-        KEY 132, 12, R3, 4, 02h, 'l', 'L', 'L'
-        KEY 144, 12, R3, 1, 80h, 3Bh, 2Bh, 3Bh  ; ; +
-        KEY 156, 12, R3, 2, 01h, 3Ah, 2Ah, 3Ah  ; : *
-        KEY 168, 12, R3, 2, 02h, 5Dh, 7Dh, 5Dh  ; ] }
+        KEY 0, 33, R3, 6, 02h, 0, 0, s_ctrl
+        KEYL 33, R3, 2, 40h, 'a', 'A', 'A'
+        KEYL 45, R3, 5, 01h, 's', 'S', 'S'
+        KEYL 57, R3, 3, 02h, 'd', 'D', 'D'
+        KEYL 69, R3, 3, 08h, 'f', 'F', 'F'
+        KEYL 81, R3, 3, 10h, 'g', 'G', 'G'
+        KEYL 93, R3, 3, 20h, 'h', 'H', 'H'
+        KEYL 105, R3, 3, 80h, 'j', 'J', 'J'
+        KEYL 117, R3, 4, 01h, 'k', 'K', 'K'
+        KEYL 129, R3, 4, 02h, 'l', 'L', 'L'
+        KEYL 141, R3, 1, 80h, 3Bh, 2Bh, 3Bh  ; ; +
+        KEYL 153, R3, 2, 01h, 3Ah, 2Ah, 3Ah  ; : *
+        KEYL 165, R3, 2, 02h, 5Dh, 7Dh, 5Dh  ; ] }
         ; Z の段
-        KEY 0, 36, R4, 6, 01h, 0, 0, s_shift
-        KEY 36, 12, R4, 5, 80h, 'z', 'Z', 'Z'
-        KEY 48, 12, R4, 5, 20h, 'x', 'X', 'X'
-        KEY 60, 12, R4, 3, 01h, 'c', 'C', 'C'
-        KEY 72, 12, R4, 5, 08h, 'v', 'V', 'V'
-        KEY 84, 12, R4, 2, 80h, 'b', 'B', 'B'
-        KEY 96, 12, R4, 4, 08h, 'n', 'N', 'N'
-        KEY 108, 12, R4, 4, 04h, 'm', 'M', 'M'
-        KEY 120, 12, R4, 2, 04h, 2Ch, 3Ch, 2Ch  ; , <
-        KEY 132, 12, R4, 2, 08h, 2Eh, 3Eh, 2Eh  ; . >
-        KEY 144, 12, R4, 2, 10h, 2Fh, 3Fh, 2Fh  ; / ?
-        KEY 156, 12, R4, 2, 20h, 5Fh, 5Fh, 5Fh  ; _
-        KEYX 168, 36, R4, KEY_H, 6, 01h, 300, s_shift, 1    ; 右 SHIFT (左と同じキー)
+        KEY 0, 39, R4, 6, 01h, 0, 0, s_shift
+        KEYL 39, R4, 5, 80h, 'z', 'Z', 'Z'
+        KEYL 51, R4, 5, 20h, 'x', 'X', 'X'
+        KEYL 63, R4, 3, 01h, 'c', 'C', 'C'
+        KEYL 75, R4, 5, 08h, 'v', 'V', 'V'
+        KEYL 87, R4, 2, 80h, 'b', 'B', 'B'
+        KEYL 99, R4, 4, 08h, 'n', 'N', 'N'
+        KEYL 111, R4, 4, 04h, 'm', 'M', 'M'
+        KEYL 123, R4, 2, 04h, 2Ch, 3Ch, 2Ch  ; , <
+        KEYL 135, R4, 2, 08h, 2Eh, 3Eh, 2Eh  ; . >
+        KEYL 147, R4, 2, 10h, 2Fh, 3Fh, 2Fh  ; / ?
+        KEYL 159, R4, 2, 20h, 5Fh, 5Fh, 5Fh  ; _
+        KEYX 171, 33, R4, KEY_H, 6, 01h, 300, s_shift, 1    ; 右 SHIFT (左と同じキー)
         ; スペースの段
-        KEY 0, 24, R5, 6, 08h, 0, 0, s_cap
-        KEY 24, 36, R5, 6, 04h, 0, 0, s_graph
-        KEY 60, 80, R5, 8, 01h, 20h, 20h, s_space
-        KEY 140, 24, R5, 6, 10h, 0, 0, s_kana
-        KEY 164, 40, R5, 7, 40h, 0, 0, s_select
+        KEY 15, 20, R5, 6, 08h, 0, 0, s_cap
+        KEY 35, 32, R5, 6, 04h, 0, 0, s_graph
+        KEY 67, 73, R5, 8, 01h, 20h, 20h, s_space
+        KEY 140, 14, R5, 6, 10h, 0, 0, s_kana
+        KEY 154, 38, R5, 7, 40h, 0, 0, s_select
         ; テンキー
-        KEY 208, 12, R1, 10, 04h, 37h, 37h, 37h ; 7
-        KEY 220, 12, R1, 10, 08h, 38h, 38h, 38h ; 8
-        KEY 232, 12, R1, 10, 10h, 39h, 39h, 39h ; 9
-        KEY 244, 12, R1, 9, 04h, 2Fh, 2Fh, 2Fh  ; /
-        KEY 208, 12, R2, 9, 80h, 34h, 34h, 34h  ; 4
-        KEY 220, 12, R2, 10, 01h, 35h, 35h, 35h ; 5
-        KEY 232, 12, R2, 10, 02h, 36h, 36h, 36h ; 6
-        KEY 244, 12, R2, 9, 01h, 2Ah, 2Ah, 2Ah  ; *
-        KEY 208, 12, R3, 9, 10h, 31h, 31h, 31h  ; 1
-        KEY 220, 12, R3, 9, 20h, 32h, 32h, 32h  ; 2
-        KEY 232, 12, R3, 9, 40h, 33h, 33h, 33h  ; 3
-        KEY 244, 12, R3, 10, 20h, 2Dh, 2Dh, 2Dh ; -
-        KEY 208, 12, R4, 9, 08h, 30h, 30h, 30h  ; 0
-        KEY 220, 12, R4, 10, 80h, 2Eh, 2Eh, 2Eh ; .
-        KEY 232, 12, R4, 10, 40h, 2Ch, 2Ch, 2Ch ; ,
-        KEY 244, 12, R4, 9, 02h, 2Bh, 2Bh, 2Bh  ; +
+        KEY 208, 12, T1, 10, 04h, 37h, 37h, 37h ; 7
+        KEY 220, 12, T1, 10, 08h, 38h, 38h, 38h ; 8
+        KEY 232, 12, T1, 10, 10h, 39h, 39h, 39h ; 9
+        KEY 244, 12, T1, 9, 04h, 2Fh, 2Fh, 2Fh  ; /
+        KEY 208, 12, T2, 9, 80h, 34h, 34h, 34h  ; 4
+        KEY 220, 12, T2, 10, 01h, 35h, 35h, 35h ; 5
+        KEY 232, 12, T2, 10, 02h, 36h, 36h, 36h ; 6
+        KEY 244, 12, T2, 9, 01h, 2Ah, 2Ah, 2Ah  ; *
+        KEY 208, 12, T3, 9, 10h, 31h, 31h, 31h  ; 1
+        KEY 220, 12, T3, 9, 20h, 32h, 32h, 32h  ; 2
+        KEY 232, 12, T3, 9, 40h, 33h, 33h, 33h  ; 3
+        KEY 244, 12, T3, 10, 20h, 2Dh, 2Dh, 2Dh ; -
+        KEY 208, 12, T4, 9, 08h, 30h, 30h, 30h  ; 0
+        KEY 220, 12, T4, 10, 80h, 2Eh, 2Eh, 2Eh ; .
+        KEY 232, 12, T4, 10, 40h, 2Ch, 2Ch, 2Ch ; ,
+        KEY 244, 12, T4, 9, 02h, 2Bh, 2Bh, 2Bh  ; +
         ; カーソルキー
-        KEY 224, 16, R5, 8, 20h, 0, 0, 1        ; 上
-        KEY 208, 16, R6, 8, 10h, 0, 0, 3        ; 左
-        KEY 224, 16, R6, 8, 40h, 0, 0, 2        ; 下
-        KEY 240, 16, R6, 8, 80h, 0, 0, 4        ; 右
+        KEYX 222, 20, CUR_Y, 13, 8, 20h, 256, 1, 0       ; 上
+        KEYX 208, 14, CUR_Y, 26, 8, 10h, 284, 3, 0       ; 左
+        KEYX 222, 20, CUR_Y + 13, 13, 8, 40h, 268, 2, 0  ; 下
+        KEYX 242, 14, CUR_Y, 26, 8, 80h, 252, 4, 0       ; 右
         ; ジョイパッド
         PAD 0, 11, 220
         PAD 128, 12, 200
@@ -1986,9 +2206,9 @@ keytab_end:
 
 ; PAUSE キー (keytab の外。時計で判定する)
 pause_key:
-        db 208, 48, R0, KEY_H, 0, 0, 0, 0
+        db 173, 31, R0, PILL_H, 0, 0, 0, 0
         dw 150, s_pause
-        db 0
+        db 8 + 16
 
         assert (keytab_end - keytab) == NKEYS * ENTSZ
 
@@ -2009,7 +2229,6 @@ s_ret:      db "RET", 0
 s_ctrl:     db "CTRL", 0
 s_shift:    db "SHIFT", 0
 s_cap:      db "CAP", 0
-s_caps:     db "CAPS", 0
 s_graph:    db "GRAPH", 0
 s_space:    db "SPACE", 0
 s_kana:     db 0B6h, 0C5h, 0        ; カナ

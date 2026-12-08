@@ -31,6 +31,8 @@ public static class Emu
     static List<int> beeps = new List<int>();
     static bool hasFm = true;
     const int FmSlot = 2;                   // MSX-MUSIC ("APRLOPLL") があるスロット
+    static byte[] palReg = new byte[32];    // パレット (R << 4 | B, G の順)
+    static int palPtr;
     static int fmSel, fmKeyOns, psgFanNotes;
     static byte[] fmReg = new byte[64];
     const int FrameCycles = 24000;          // このエミュレータの Cycles は大まかなので目安
@@ -202,6 +204,7 @@ public static class Emu
         Check(cpu.Mem[Sym("pause_seen")] == 1, "CPU が 5 秒止まったら PAUSE キーが緑になる");
         Check(rtcMode == 8, "時計 IC のモードレジスタを元に戻す");
         Check(chgmodCalled, "終了時に CHGMOD で画面を戻す");
+        Check(PalRgb(4) == 0x117 && PalRgb(9) == 0x733 && PalRgb(10) == 0x661 && PalRgb(11) == 0x664, "終了時にパレットを標準の色に戻す");
         Check(ppiC == 0, "終了時に CAPS LED を元に戻す");
         Check(beeps.Count > 20, "押すたびに音 (" + beeps.Count + " 回)");
         int spd = cpu.Mem[Sym("spd_pct")];
@@ -264,6 +267,7 @@ public static class Emu
                 if ((v & 0x80) != 0) SetReg(v & 0x3F, (byte)latch);
                 latch = -1;
                 break;
+            case 0x9A: palReg[palPtr++ & 31] = v; break;
             case 0x9B:
                 {
                     int r = vreg[17] & 0x3F;
@@ -300,6 +304,7 @@ public static class Emu
     static void SetReg(int r, byte v)
     {
         vreg[r] = v;
+        if (r == 16) palPtr = (v & 15) * 2;
         if (r == 44 && lmmcLeft > 0)
         {
             int nx = R16(40, 511); if (nx == 0) nx = 512;
@@ -350,10 +355,10 @@ public static class Emu
         return true;
     }
 
-    static readonly int[] pal = { 0x000, 0x000, 0x161, 0x373, 0x117, 0x237, 0x511, 0x267, 0x711, 0x733, 0x661, 0x664, 0x141, 0x625, 0x555, 0x777 };
+    static int PalRgb(int i) { return (palReg[i * 2] >> 4) << 8 | (palReg[i * 2 + 1] & 15) << 4 | palReg[i * 2] & 15; }
     static Color PalColor(int i)
     {
-        int c = pal[i & 15];
+        int c = PalRgb(i & 15);
         return Color.FromArgb(((c >> 8) & 7) * 255 / 7, ((c >> 4) & 7) * 255 / 7, (c & 7) * 255 / 7);
     }
 
